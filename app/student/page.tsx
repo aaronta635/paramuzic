@@ -108,7 +108,7 @@ export default async function StudentHomePage() {
         meta={hello}
         action={
           (classes.length > 0 || demoPieces.length > 0) && !nextPiece ? (
-            <Link href={submitHref} className="btn submit-jump">
+            <Link href={submitHref} className="btn submit-jump" prefetch={false}>
               {t.student.submitVideo}
             </Link>
           ) : undefined
@@ -150,7 +150,7 @@ export default async function StudentHomePage() {
                   <h2>{nextPiece.title}</h2>
                   <p className="text-sm">{t.student.teacherLabel}: {nextPiece.teacher.name}</p>
                   <div className="student-actions">
-                    <Link href={submitHref} className="btn">{t.student.submitVideo}</Link>
+                    <Link href={submitHref} className="btn" prefetch={false}>{t.student.submitVideo}</Link>
                   </div>
                 </div>
               </section>
@@ -167,6 +167,7 @@ export default async function StudentHomePage() {
           <div className="dash studio-student-followup">
             <div className="space-y-6">
               {otherAssignments.length > 0 || !nextPiece ? <AssignmentList
+                linkPrefetch={false}
                 title={t.student.assignedPieces}
                 empty={t.student.noWork}
                 rows={otherAssignments.slice(0, 5).flatMap((row) =>
@@ -243,6 +244,7 @@ export default async function StudentHomePage() {
 
       <AssignmentList
         tourId="student-demo"
+        linkPrefetch={false}
         title={t.student.demoSongs}
         empty={t.student.demoSongsHelp}
         rows={demoPieces.map((piece) => ({
