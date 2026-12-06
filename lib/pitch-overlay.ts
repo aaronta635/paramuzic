@@ -25,6 +25,15 @@ export type HeardPitchNote = {
   confidence?: number;
 };
 
+/** Low-confidence Basic Pitch onset peaks; never becomes heard notes in compare. */
+export type SoftPitchCandidate = {
+  tStart: number;
+  midi: number;
+  name?: string;
+  onset: number;
+  frame: number;
+};
+
 export function pitchNotesFromMetrics(metrics: unknown): HeardPitchNote[] {
   if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return [];
   const notes = (metrics as { pitch_notes?: unknown }).pitch_notes;
@@ -33,6 +42,24 @@ export function pitchNotesFromMetrics(metrics: unknown): HeardPitchNote[] {
     if (!row || typeof row !== "object") return false;
     const note = row as HeardPitchNote;
     return typeof note.tStart === "number" && typeof note.midi === "number";
+  });
+}
+
+/** `undefined` when metrics omit the field (older worker). */
+export function softCandidatesFromMetrics(metrics: unknown): SoftPitchCandidate[] | undefined {
+  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return undefined;
+  const raw = (metrics as { pitch_soft_candidates?: unknown }).pitch_soft_candidates;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter((row): row is SoftPitchCandidate => {
+    if (!row || typeof row !== "object") return false;
+    const candidate = row as SoftPitchCandidate;
+    return (
+      typeof candidate.tStart === "number" &&
+      typeof candidate.midi === "number" &&
+      typeof candidate.onset === "number" &&
+      typeof candidate.frame === "number"
+    );
   });
 }
 
@@ -290,6 +317,11 @@ function sequenceHasTiming(notes: HeardPitchNote[]) {
 
 const QUICK_REPEAT_REF_GAP = 0.4;
 const QUICK_REPEAT_ONSET = 0.12;
+const SOFT_RESCUE_ONSET_MIN = 0.3;
+const SOFT_RESCUE_FRAME_MIN = 0.35;
+const SOFT_RESCUE_TIME_TOL = 0.12;
+const SOFT_RESCUE_HEARD_GAP = 0.15;
+const GHOST_MELODY_OCTAVE = 12;
 
 function referenceAnchors(
   reference: HeardPitchNote[],
@@ -426,8 +458,50 @@ function expectedPitchPresent(
   return false;
 }
 
+function medianExpectedMidi(expected: HeardPitchNote[]) {
+  const midis = expected.map((note) => note.midi).sort((a, b) => a - b);
+  if (midis.length === 0) return 60;
+  const mid = Math.floor(midis.length / 2);
+  return midis.length % 2 === 1 ? midis[mid]! : (midis[mid - 1]! + midis[mid]!) / 2;
+}
+
+function isGhostExpectedNote(expected: HeardPitchNote[], want: HeardPitchNote) {
+  const median = medianExpectedMidi(expected);
+  return want.midi < median - GHOST_MELODY_OCTAVE;
+}
+
+function samePitchHeardNearby(heard: HeardPitchNote[], midi: number, centerT: number, gapS: number) {
+  for (const note of heard) {
+    if (pitchDistance(note.midi, midi) !== 0) continue;
+    if (Math.abs(note.tStart - centerT) < gapS) return true;
+  }
+  return false;
+}
+
+function rescuedBySoftCandidate(
+  want: HeardPitchNote,
+  mappedT: number | null,
+  targetT: number,
+  heard: HeardPitchNote[],
+  softCandidates: SoftPitchCandidate[],
+) {
+  const expectedT = mappedT ?? targetT;
+  for (const candidate of softCandidates) {
+    if (pitchDistance(candidate.midi, want.midi) !== 0) continue;
+    if (Math.abs(candidate.tStart - expectedT) > SOFT_RESCUE_TIME_TOL) continue;
+    if (candidate.onset < SOFT_RESCUE_ONSET_MIN || candidate.frame < SOFT_RESCUE_FRAME_MIN) continue;
+    if (samePitchHeardNearby(heard, candidate.midi, candidate.tStart, SOFT_RESCUE_HEARD_GAP)) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Align the expected sequence, then flag a note only when its pitch is absent nearby. */
-function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): LickCompare | null {
+function compareSequence(
+  expected: HeardPitchNote[],
+  heard: HeardPitchNote[],
+  softCandidates?: SoftPitchCandidate[],
+): LickCompare | null {
   if (expected.length < 3 || heard.length === 0) return null;
   const aligned = alignWithShift(expected, heard);
   if (aligned.shift > 0 && aligned.shift <= 7) {
@@ -498,7 +572,19 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
       matched += 1;
       continue;
     }
+    if (isGhostExpectedNote(expected, want)) {
+      matched += 1;
+      continue;
+    }
     const near = window.filter((note) => pitchDistance(note.midi, want.midi) === 1);
+    if (
+      near.length === 0 &&
+      softCandidates !== undefined &&
+      rescuedBySoftCandidate(want, mappedT, targetT, heard, softCandidates)
+    ) {
+      matched += 1;
+      continue;
+    }
     const got = near.length > 0 ? loudest(near) : null;
     const weight = window.reduce((sum, note) => sum + duration(note), 0);
     const exactInWindow = window.filter((note) => pitchDistance(note.midi, want.midi) === 0);
@@ -523,21 +609,30 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
   };
 }
 
-function melodyCompare(heard: HeardPitchNote[], score: ScoreJson | null): LickCompare | null {
+function melodyCompare(
+  heard: HeardPitchNote[],
+  score: ScoreJson | null,
+  softCandidates?: SoftPitchCandidate[],
+): LickCompare | null {
   const expected = expectedMelody(score);
   const notes = usableNotes(heard);
   if (expected.length < 3 || notes.length === 0) return null;
   return compareSequence(
     expected.map((row) => ({ tStart: 0, tEnd: null, midi: row.midi, name: row.name })),
     notes,
+    softCandidates,
   );
 }
 
-function tutorialCompare(heard: HeardPitchNote[], tutorial: HeardPitchNote[]): LickCompare | null {
+function tutorialCompare(
+  heard: HeardPitchNote[],
+  tutorial: HeardPitchNote[],
+  softCandidates?: SoftPitchCandidate[],
+): LickCompare | null {
   const expected = usableNotes(tutorial);
   const notes = usableNotes(heard);
   if (expected.length < 3 || !isMostlyMelody(expected) || notes.length === 0) return null;
-  return compareSequence(expected, notes);
+  return compareSequence(expected, notes, softCandidates);
 }
 
 /** Lick notes whose pitch is missing. A constant key shift returns no per-note pairs. */
@@ -735,6 +830,8 @@ export type PitchOverlayContext = {
   clippingRatio?: number | null;
   rmsMean?: number | null;
   tuningCents?: number | null;
+  /** Omit for older metrics; pass [] when the worker stored an empty rescue list. */
+  softPitchCandidates?: SoftPitchCandidate[];
 };
 
 export function judgePitchTake(input: {
@@ -846,14 +943,15 @@ export function overlayPitchIssues(
   let matchedRatio: number | null = null;
   let pitchIssues: CompareIssue[] = [];
   if (usable.length >= 3) {
+    const softCandidates = context.softPitchCandidates;
     if (tutorialNotes.length >= 3 && isMostlyMelody(tutorialNotes)) {
-      const compared = tutorialCompare(heard, tutorialNotes);
+      const compared = tutorialCompare(heard, tutorialNotes, softCandidates);
       if (compared) {
         matchedRatio = compared.matchedRatio;
         pitchIssues = issuesFromLick(compared, usable, locale);
       }
     } else if (melody.length >= 3 && melody.length >= chords.length) {
-      const compared = melodyCompare(heard, score);
+      const compared = melodyCompare(heard, score, softCandidates);
       if (compared) {
         matchedRatio = compared.matchedRatio;
         pitchIssues = issuesFromLick(compared, usable, locale);

@@ -29,7 +29,12 @@ import { classifyPitchPythonError } from "../lib/pitch-error";
 import { applyTempoEstimate } from "../lib/tempo-estimate";
 import { isClaimableStatus } from "../lib/forms";
 import { prisma } from "../lib/prisma";
-import { overlayPitchIssues, pitchNotesFromMetrics, type HeardPitchNote } from "../lib/pitch-overlay";
+import {
+  overlayPitchIssues,
+  pitchNotesFromMetrics,
+  softCandidatesFromMetrics,
+  type HeardPitchNote,
+} from "../lib/pitch-overlay";
 import { usesGeminiVisual } from "../lib/practice";
 import {
   factVerdictsComplete,
@@ -249,6 +254,7 @@ async function applyHeardPitchOverlay(input: {
       clippingRatio: typeof metricRow.clipping_ratio === "number" ? metricRow.clipping_ratio : null,
       rmsMean: typeof metricRow.rms_mean === "number" ? metricRow.rms_mean : null,
       tuningCents: typeof metricRow.tuning_cents === "number" ? metricRow.tuning_cents : null,
+      softPitchCandidates: softCandidatesFromMetrics(metrics),
     }),
     metrics,
     heardNotes,
@@ -686,6 +692,7 @@ export async function runAnalyze(submissionId: string) {
         metrics = {
           ...(metrics as object),
           pitch_notes: heardNotes,
+          pitch_soft_candidates: pitched.softCandidates,
           pitch_backend: "basic-pitch",
           ...(pitched.errorCode
             ? { pitch_error_code: pitched.errorCode }
