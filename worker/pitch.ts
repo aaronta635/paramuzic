@@ -6,7 +6,7 @@ import {
   isPitchErrorCode,
   type PitchErrorCode,
 } from "../lib/pitch-error";
-import type { HeardPitchNote, SoftPitchCandidate } from "../lib/pitch-overlay";
+import type { HeardPitchNote } from "../lib/pitch-overlay";
 
 export function pitchEnabled() {
   return process.env.BASIC_PITCH === "1";
@@ -29,12 +29,7 @@ export function parsePitchStdout(raw: string) {
     .map((line) => line.trim())
     .filter((line) => line.startsWith("{"));
   const json = lines[lines.length - 1] ?? raw.trim();
-  return JSON.parse(json) as {
-    notes?: HeardPitchNote[];
-    soft_candidates?: SoftPitchCandidate[];
-    error?: string;
-    error_code?: string;
-  };
+  return JSON.parse(json) as { notes?: HeardPitchNote[]; error?: string; error_code?: string };
 }
 
 export function runPython(
@@ -79,7 +74,6 @@ export async function extractPitchFromWav(wavPath: string) {
   );
   const parsed = parsePitchStdout(raw);
   const notes = Array.isArray(parsed.notes) ? parsed.notes : [];
-  const softCandidates = Array.isArray(parsed.soft_candidates) ? parsed.soft_candidates : [];
   const errorCode: PitchErrorCode | undefined = isPitchErrorCode(parsed.error_code)
     ? parsed.error_code
     : parsed.error
@@ -87,7 +81,6 @@ export async function extractPitchFromWav(wavPath: string) {
       : undefined;
   return {
     notes,
-    softCandidates,
     errorCode,
     pitch_overlay_version: errorCode ? undefined : PITCH_OVERLAY_VERSION,
   };

@@ -110,11 +110,11 @@ describe("Happy Birthday regression", () => {
     expect(pitchBars({ overlayPitchIssues }, take, tutorial).length).toBeLessThan(pitchBars(baseline, take, tutorial).length);
   });
 
-  it("keeps heard.json clean_2 within parity of dev on G3 bars", () => {
-    const heard = JSON.parse(
+  it("keeps synthetic heard ring_parity_take within parity of dev on G3 bars", () => {
+    const fixture = JSON.parse(
       fs.readFileSync(path.join(__dirname, "fixtures/happy-birthday-heard.json"), "utf8"),
-    ) as Record<string, HeardPitchNote[]>;
-    const take = heard.clean_2.map((n) => ({ ...n }));
+    ) as { ring_parity_take: HeardPitchNote[] };
+    const take = fixture.ring_parity_take.map((n) => ({ ...n }));
     const tutorial = hbTutorial(1.5);
     const baselineG3 = pitchBars(baseline, take, tutorial).filter((i) => String(i.expected).startsWith("G3")).length;
     const fixedG3 = pitchBars({ overlayPitchIssues }, take, tutorial).filter((i) =>

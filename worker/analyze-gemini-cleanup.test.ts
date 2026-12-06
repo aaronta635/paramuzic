@@ -81,7 +81,7 @@ beforeEach(() => {
   });
   downloadMedia.mockResolvedValue(Buffer.from("video"));
   runPython.mockResolvedValue(JSON.stringify({ duration_s: 12 }));
-  extractPitchFromWav.mockResolvedValue({ notes: [], softCandidates: [], errorCode: undefined });
+  extractPitchFromWav.mockResolvedValue({ notes: [], errorCode: undefined });
   writeVideoWav.mockReturnValue(undefined);
   uploadMedia.mockResolvedValue(undefined);
   media.update.mockResolvedValue(undefined);

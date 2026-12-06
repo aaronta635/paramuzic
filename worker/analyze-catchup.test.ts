@@ -88,7 +88,6 @@ beforeEach(() => {
   runPython.mockResolvedValue(JSON.stringify({ duration_s: 12, silence_ratio: 0.1 }));
   extractPitchFromWav.mockResolvedValue({
     notes: [{ tStart: 0, tEnd: 1, midi: 55, name: "G3" }],
-    softCandidates: [],
     errorCode: undefined,
   });
   writeVideoWav.mockReturnValue(undefined);
