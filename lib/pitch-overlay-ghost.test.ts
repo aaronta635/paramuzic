@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import * as baseline from "@/lib/pitch-overlay-base";
 import { overlayPitchIssues } from "@/lib/pitch-overlay";
 import type { CompareObservations, ScoreJson } from "@/lib/score-model";
 import type { HeardPitchNote } from "@/lib/pitch-overlay";
@@ -36,6 +35,7 @@ const MIDI: Record<string, number> = {
   E2: 40,
   G2: 43,
   C3: 48,
+  D2: 38,
 };
 
 function hbMelodyTutorial(t0 = 0.5): HeardPitchNote[] {
@@ -50,16 +50,46 @@ function hbMelodyTutorial(t0 = 0.5): HeardPitchNote[] {
   });
 }
 
-function missingBars(take: HeardPitchNote[], tutorial: HeardPitchNote[]) {
-  return overlayPitchIssues(emptyObs, take, hbScore, [], tutorial)
+function missingBars(
+  take: HeardPitchNote[],
+  tutorial: HeardPitchNote[],
+  harmonicGhostFilter = true,
+) {
+  return overlayPitchIssues(emptyObs, take, hbScore, [], tutorial, { harmonicGhostFilter })
     .issues.filter((i) => i.type === "melody_note_missing");
 }
 
-describe("ghost expected notes (pitch-overlay-v14)", () => {
-  it("ignores a lone F2 expected under the Happy Birthday melody", () => {
+describe("harmonic ghost expected notes (pitch-overlay-v14)", () => {
+  it("still flags a lone low bass/root that is skipped when it does not coincide with a harmonic melody note", () => {
     const melody = hbMelodyTutorial();
-    const ghost: HeardPitchNote = { name: "F2", midi: 41, tStart: 0.2, tEnd: 0.5 };
-    const tutorial = [ghost, ...melody];
+    const root: HeardPitchNote = { name: "E2", midi: 40, tStart: 0.05, tEnd: 0.35 };
+    const tutorial = [root, ...melody];
+    const take = melody.map((n) => ({ ...n }));
+    expect(missingBars(take, tutorial).some((b) => String(b.expected).includes("E2"))).toBe(true);
+  });
+
+  it("still flags a low C3 under a high melody when there is no harmonic time overlap", () => {
+    const highMelody: HeardPitchNote[] = [
+      { name: "G4", midi: 67, tStart: 3.0, tEnd: 3.8 },
+      { name: "A4", midi: 69, tStart: 4.0, tEnd: 4.7 },
+      { name: "B4", midi: 71, tStart: 5.0, tEnd: 5.7 },
+    ];
+    const lowC: HeardPitchNote = { name: "C3", midi: 48, tStart: 0.5, tEnd: 1.0 };
+    const tutorial = [lowC, ...highMelody];
+    const take = highMelody.map((n) => ({ ...n }));
+    expect(missingBars(take, tutorial).some((b) => String(b.expected).includes("C3"))).toBe(true);
+  });
+
+  it("ignores F2 under C4 when onset and length match the twelfth harmonic artifact", () => {
+    const melody = hbMelodyTutorial();
+    const c4 = melody.find((n) => n.name === "C4")!;
+    const ghost: HeardPitchNote = {
+      name: "F2",
+      midi: 41,
+      tStart: c4.tStart,
+      tEnd: c4.tStart + (c4.tEnd! - c4.tStart) * 0.5,
+    };
+    const tutorial = [...melody, ghost];
     const take = melody.map((n) => ({ ...n }));
     expect(missingBars(take, tutorial).some((b) => String(b.expected).includes("F2"))).toBe(false);
   });
@@ -76,21 +106,23 @@ describe("ghost expected notes (pitch-overlay-v14)", () => {
     expect(missingBars(take, tutorial).some((b) => String(b.expected).includes("E2"))).toBe(true);
   });
 
-  it("still flags a skipped melody note when a lone ghost is also expected", () => {
+  it("still flags a skipped melody note when a harmonic ghost is also expected", () => {
     const melody = hbMelodyTutorial();
-    const ghost: HeardPitchNote = { name: "F2", midi: 41, tStart: 0.15, tEnd: 0.4 };
-    const tutorial = [ghost, ...melody];
+    const c4 = melody.find((n) => n.name === "C4")!;
+    const ghost: HeardPitchNote = {
+      name: "F2",
+      midi: 41,
+      tStart: c4.tStart,
+      tEnd: c4.tStart + 0.2,
+    };
+    const tutorial = [...melody, ghost];
     const take = melody.filter((n) => n.name !== "C4");
     expect(missingBars(take, tutorial).some((b) => String(b.expected).startsWith("C4"))).toBe(true);
   });
 
-  it("does not treat v13 baseline differently on melody-only compare for an all-heard take", () => {
-    const tutorial = hbMelodyTutorial();
-    const take = tutorial.map((n) => ({ ...n }));
-    const base = baseline.overlayPitchIssues(emptyObs, take, hbScore, [], tutorial).issues.filter(
-      (i) => i.type === "melody_note_missing",
-    ).length;
-    const v14 = missingBars(take, tutorial).length;
-    expect(v14).toBe(base);
+  it("matches v13 on a clean tutorial with no far-low expected rows", () => {
+    const melody = hbMelodyTutorial();
+    const take = melody.map((n) => ({ ...n }));
+    expect(missingBars(take, melody, true)).toEqual(missingBars(take, melody, false));
   });
 });

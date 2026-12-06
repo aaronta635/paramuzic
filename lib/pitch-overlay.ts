@@ -292,6 +292,9 @@ const QUICK_REPEAT_REF_GAP = 0.4;
 const QUICK_REPEAT_ONSET = 0.12;
 const GHOST_MELODY_OCTAVE = 12;
 const GHOST_ISOLATION_SEMITONES = 5;
+const GHOST_ONSET_TOL_S = 0.08;
+/** Semitone intervals from a low artifact pitch to a coincident melody fundamental. */
+const GHOST_HARMONIC_ABOVE = [12, 19, 24, 28] as const;
 
 function referenceAnchors(
   reference: HeardPitchNote[],
@@ -443,16 +446,66 @@ function expectedNoteWithinSemitones(expected: HeardPitchNote[], index: number, 
   return false;
 }
 
-/** Harmonic tutorial ghosts: far below the melody and not part of a real bass line in the score. */
-function isGhostExpectedNote(expected: HeardPitchNote[], index: number, want: HeardPitchNote) {
+function noteEndTime(note: HeardPitchNote) {
+  if (note.tEnd != null && note.tEnd > note.tStart) return note.tEnd;
+  return note.tStart + duration(note);
+}
+
+function noteLengthS(note: HeardPitchNote) {
+  return Math.max(noteEndTime(note) - note.tStart, 0);
+}
+
+function harmonicSemitonesAbove(lowMidi: number, melodyMidi: number) {
+  const delta = melodyMidi - lowMidi;
+  return GHOST_HARMONIC_ABOVE.some((interval) => interval === delta);
+}
+
+function timesCoincideWithMelody(low: HeardPitchNote, melody: HeardPitchNote) {
+  const lowEnd = noteEndTime(low);
+  const melodyEnd = noteEndTime(melody);
+  const onsetClose = Math.abs(low.tStart - melody.tStart) <= GHOST_ONSET_TOL_S;
+  const soundingDuring = low.tStart < melodyEnd && lowEnd > melody.tStart;
+  if (!onsetClose && !soundingDuring) return false;
+  return noteLengthS(low) <= noteLengthS(melody) + 0.001;
+}
+
+/**
+ * Tutorial-timed reference only: a far-low expected row that coincides with a real melody
+ * pitch at octave / twelfth / double-octave (+ fifth) spacing.
+ */
+function isGhostExpectedNote(
+  expected: HeardPitchNote[],
+  index: number,
+  want: HeardPitchNote,
+  tutorialTimedReference: boolean,
+) {
+  if (!tutorialTimedReference) return false;
   const median = medianExpectedMidi(expected);
   if (want.midi >= median - GHOST_MELODY_OCTAVE) return false;
   if (expectedNoteWithinSemitones(expected, index, want.midi, GHOST_ISOLATION_SEMITONES)) return false;
-  return true;
+  for (let j = 0; j < expected.length; j++) {
+    if (j === index) continue;
+    const partner = expected[j]!;
+    if (partner.midi < median - GHOST_MELODY_OCTAVE) continue;
+    if (!harmonicSemitonesAbove(want.midi, partner.midi)) continue;
+    if (timesCoincideWithMelody(want, partner)) return true;
+  }
+  return false;
 }
 
+type CompareSequenceOptions = {
+  /** When false, v13 behaviour (no harmonic ghost filter). */
+  harmonicGhostFilter?: boolean;
+  /** Tutorial pitch reference with real onsets (not score melody placeholders). */
+  tutorialTimedReference?: boolean;
+};
+
 /** Align the expected sequence, then flag a note only when its pitch is absent nearby. */
-function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): LickCompare | null {
+function compareSequence(
+  expected: HeardPitchNote[],
+  heard: HeardPitchNote[],
+  options: CompareSequenceOptions = {},
+): LickCompare | null {
   if (expected.length < 3 || heard.length === 0) return null;
   const aligned = alignWithShift(expected, heard);
   if (aligned.shift > 0 && aligned.shift <= 7) {
@@ -482,6 +535,10 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
   }
   const claimed = new Set(assigned.values());
   const useReferenceClock = sequenceHasTiming(expected);
+  const tutorialTimedReference =
+    options.tutorialTimedReference === true ||
+    (options.tutorialTimedReference !== false && useReferenceClock);
+  const harmonicGhostFilter = options.harmonicGhostFilter !== false;
   const mismatches: LickMismatch[] = [];
   let matched = 0;
   for (let i = 0; i < expected.length; i++) {
@@ -523,7 +580,7 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
       matched += 1;
       continue;
     }
-    if (isGhostExpectedNote(expected, i, want)) {
+    if (harmonicGhostFilter && isGhostExpectedNote(expected, i, want, tutorialTimedReference)) {
       matched += 1;
       continue;
     }
@@ -552,26 +609,35 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
   };
 }
 
-function melodyCompare(heard: HeardPitchNote[], score: ScoreJson | null): LickCompare | null {
+function melodyCompare(heard: HeardPitchNote[], score: ScoreJson | null, harmonicGhostFilter: boolean): LickCompare | null {
   const expected = expectedMelody(score);
   const notes = usableNotes(heard);
   if (expected.length < 3 || notes.length === 0) return null;
   return compareSequence(
     expected.map((row) => ({ tStart: 0, tEnd: null, midi: row.midi, name: row.name })),
     notes,
+    { harmonicGhostFilter, tutorialTimedReference: false },
   );
 }
 
-function tutorialCompare(heard: HeardPitchNote[], tutorial: HeardPitchNote[]): LickCompare | null {
+function tutorialCompare(
+  heard: HeardPitchNote[],
+  tutorial: HeardPitchNote[],
+  harmonicGhostFilter: boolean,
+): LickCompare | null {
   const expected = usableNotes(tutorial);
   const notes = usableNotes(heard);
   if (expected.length < 3 || !isMostlyMelody(expected) || notes.length === 0) return null;
-  return compareSequence(expected, notes);
+  const timed = sequenceHasTiming(expected);
+  return compareSequence(expected, notes, {
+    harmonicGhostFilter,
+    tutorialTimedReference: timed,
+  });
 }
 
 /** Lick notes whose pitch is missing. A constant key shift returns no per-note pairs. */
 export function pitchMismatches(heard: HeardPitchNote[], tutorial: HeardPitchNote[]) {
-  const compared = tutorialCompare(heard, tutorial);
+  const compared = tutorialCompare(heard, tutorial, true);
   if (!compared || compared.shift !== 0) return [];
   return compared.mismatches.flatMap((row) => (row.got ? [{ want: row.want, got: row.got }] : []));
 }
@@ -764,6 +830,8 @@ export type PitchOverlayContext = {
   clippingRatio?: number | null;
   rmsMean?: number | null;
   tuningCents?: number | null;
+  /** When false, compare matches pitch-overlay-v13 (no harmonic ghost suppression). Default true. */
+  harmonicGhostFilter?: boolean;
 };
 
 export function judgePitchTake(input: {
@@ -874,15 +942,16 @@ export function overlayPitchIssues(
   const chords = sectionChords(score);
   let matchedRatio: number | null = null;
   let pitchIssues: CompareIssue[] = [];
+  const harmonicGhostFilter = context.harmonicGhostFilter !== false;
   if (usable.length >= 3) {
     if (tutorialNotes.length >= 3 && isMostlyMelody(tutorialNotes)) {
-      const compared = tutorialCompare(heard, tutorialNotes);
+      const compared = tutorialCompare(heard, tutorialNotes, harmonicGhostFilter);
       if (compared) {
         matchedRatio = compared.matchedRatio;
         pitchIssues = issuesFromLick(compared, usable, locale);
       }
     } else if (melody.length >= 3 && melody.length >= chords.length) {
-      const compared = melodyCompare(heard, score);
+      const compared = melodyCompare(heard, score, harmonicGhostFilter);
       if (compared) {
         matchedRatio = compared.matchedRatio;
         pitchIssues = issuesFromLick(compared, usable, locale);
