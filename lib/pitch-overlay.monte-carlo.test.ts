@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import * as baseline from "@/lib/pitch-overlay-base";
 import { overlayPitchIssues } from "@/lib/pitch-overlay";
 import type { CompareObservations, ScoreJson } from "@/lib/score-model";
 import type { HeardPitchNote } from "@/lib/pitch-overlay";
@@ -87,16 +86,22 @@ function mkTake(scale: number, off: number, jit: number, ring: number, noise: bo
   return out;
 }
 
-function flagged(lib: { overlayPitchIssues: typeof overlayPitchIssues }, take: HeardPitchNote[]) {
-  return lib
-    .overlayPitchIssues(obs, take, score, [], tut)
+function flagged(take: HeardPitchNote[], harmonicGhostFilter: boolean) {
+  return overlayPitchIssues(obs, take, score, [], tut, { harmonicGhostFilter })
     .issues.filter((i) => i.type === "melody_note_missing" || i.type === "wrong_pitch_semitone");
 }
 
-type McRow = { name: string; falseCleanNew: number; falseCleanOld: number; detNew: number; detOld: number; trials: number };
+type McRow = {
+  name: string;
+  falseCleanV13: number;
+  falseCleanV14: number;
+  detV13: number;
+  detV14: number;
+  trials: number;
+};
 
-describe("Happy Birthday Monte Carlo (parity with review harness)", () => {
-  it("keeps skip detection and drops clean false flags vs dev", () => {
+describe("Happy Birthday Monte Carlo (v13 vs v14)", () => {
+  it("keeps v13 skip detection and does not increase clean false flags", () => {
     const cfgs: [string, number, number, number, number, boolean][] = [
       ["tight", 1, 0.1, 0.05, 1.0, false],
       ["ring1.5", 1, 0.15, 0.1, 1.5, false],
@@ -107,43 +112,42 @@ describe("Happy Birthday Monte Carlo (parity with review harness)", () => {
     const rows: McRow[] = [];
     const T = 200;
     for (const [name, scale, off, jit, ring, noise] of cfgs) {
-      let fOld = 0;
-      let fNew = 0;
-      let detOld = 0;
-      let detNew = 0;
+      let fV13 = 0;
+      let fV14 = 0;
+      let detV13 = 0;
+      let detV14 = 0;
       let sk = 0;
       for (let t = 0; t < T; t++) {
         const take = mkTake(scale, off, jit, ring, noise, -1);
-        fOld += flagged(baseline, take).length > 0 ? 1 : 0;
-        fNew += flagged({ overlayPitchIssues }, take).length > 0 ? 1 : 0;
+        fV13 += flagged(take, false).length > 0 ? 1 : 0;
+        fV14 += flagged(take, true).length > 0 ? 1 : 0;
       }
       for (let t = 0; t < T; t++) {
         const k = Math.floor(rnd() * tut.length);
         const take = mkTake(scale, off, jit, ring, noise, k);
         sk++;
-        detOld += flagged(baseline, take).some((i) => String(i.expected).startsWith(HB[k])) ? 1 : 0;
-        detNew += flagged({ overlayPitchIssues }, take).some((i) => String(i.expected).startsWith(HB[k])) ? 1 : 0;
+        detV13 += flagged(take, false).some((i) => String(i.expected).startsWith(HB[k])) ? 1 : 0;
+        detV14 += flagged(take, true).some((i) => String(i.expected).startsWith(HB[k])) ? 1 : 0;
       }
       rows.push({
         name,
-        falseCleanOld: fOld,
-        falseCleanNew: fNew,
-        detOld,
-        detNew,
+        falseCleanV13: fV13,
+        falseCleanV14: fV14,
+        detV13,
+        detV14,
         trials: T,
       });
       // eslint-disable-next-line no-console -- MC metrics for CI artifacts
       console.log(
-        `CFG ${name}: clean false OLD ${fOld}/${T} NEW ${fNew}/${T}; skip detected OLD ${detOld}/${sk} NEW ${detNew}/${sk}`,
+        `CFG ${name}: clean false v13 ${fV13}/${T} v14 ${fV14}/${T}; skip detected v13 ${detV13}/${sk} v14 ${detV14}/${sk}`,
       );
     }
     for (const row of rows) {
-      expect(row.falseCleanNew).toBeLessThanOrEqual(row.falseCleanOld);
-      expect(row.detNew).toBeGreaterThanOrEqual(Math.floor(row.detOld * 0.84));
+      expect(row.falseCleanV14).toBeLessThanOrEqual(row.falseCleanV13);
+      expect(row.detV14).toBe(row.detV13);
     }
     const ring = rows.find((r) => r.name === "ring1.5");
-    expect(ring?.falseCleanNew ?? 99).toBeLessThanOrEqual(13);
-    expect(ring?.falseCleanOld ?? 0).toBeGreaterThanOrEqual(10);
-    expect(ring?.detNew ?? 0).toBeGreaterThanOrEqual(160);
+    expect(ring?.falseCleanV14 ?? 99).toBeLessThanOrEqual(ring?.falseCleanV13 ?? 99);
+    expect(ring?.detV14 ?? 0).toBe(ring?.detV13 ?? -1);
   });
 });

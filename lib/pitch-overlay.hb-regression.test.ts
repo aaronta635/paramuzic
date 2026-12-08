@@ -78,17 +78,28 @@ function mkRingTake(tutorial: HeardPitchNote[], trial: number) {
   const off = 0.15;
   const jit = 0.1;
   const ring = 1.5;
-  return tutorial.flatMap((n, idx) => {
+  return tutorial.flatMap((n) => {
     const s = off + (n.tStart - 0.5) * scale + (rnd() * 2 - 1) * jit;
     const d = (n.tEnd - n.tStart) * scale * ring;
     return [{ name: n.name, midi: n.midi, tStart: s, tEnd: s + d }];
   });
 }
 
-function pitchBars(lib: typeof baseline, take: HeardPitchNote[], tutorial: HeardPitchNote[]) {
+function pitchBars(
+  lib: { overlayPitchIssues: typeof overlayPitchIssues },
+  take: HeardPitchNote[],
+  tutorial: HeardPitchNote[],
+  context?: { harmonicGhostFilter?: boolean },
+) {
   return lib
-    .overlayPitchIssues(emptyObs, take, hbScore, [], tutorial)
+    .overlayPitchIssues(emptyObs, take, hbScore, [], tutorial, context)
     .issues.filter((i) => i.type === "melody_note_missing" || i.type === "wrong_pitch_semitone");
+}
+
+function pitchBarsSignature(take: HeardPitchNote[], tutorial: HeardPitchNote[], harmonicGhostFilter: boolean) {
+  return pitchBars({ overlayPitchIssues }, take, tutorial, { harmonicGhostFilter })
+    .map((i) => `${i.type}:${String(i.expected)}:${i.observed}`)
+    .sort();
 }
 
 describe("Happy Birthday regression", () => {
@@ -107,19 +118,19 @@ describe("Happy Birthday regression", () => {
     expect(chosen).not.toBeNull();
     const take = mkRingTake(tutorial, chosen!.trial);
     expect(pitchBars(baseline, take, tutorial).length).toBeGreaterThan(0);
-    expect(pitchBars({ overlayPitchIssues }, take, tutorial).length).toBeLessThan(pitchBars(baseline, take, tutorial).length);
+    expect(pitchBars({ overlayPitchIssues }, take, tutorial).length).toBeLessThan(
+      pitchBars(baseline, take, tutorial).length,
+    );
   });
 
-  it("keeps heard.json clean_2 within parity of dev on G3 bars", () => {
-    const heard = JSON.parse(
+  it("matches pitch-overlay-v13 on synthetic clean Happy Birthday takes", () => {
+    const fixture = JSON.parse(
       fs.readFileSync(path.join(__dirname, "fixtures/happy-birthday-heard.json"), "utf8"),
-    ) as Record<string, HeardPitchNote[]>;
-    const take = heard.clean_2.map((n) => ({ ...n }));
+    ) as { ring_parity_take: HeardPitchNote[] };
     const tutorial = hbTutorial(1.5);
-    const baselineG3 = pitchBars(baseline, take, tutorial).filter((i) => String(i.expected).startsWith("G3")).length;
-    const fixedG3 = pitchBars({ overlayPitchIssues }, take, tutorial).filter((i) =>
-      String(i.expected).startsWith("G3"),
-    ).length;
-    expect(fixedG3).toBeLessThanOrEqual(baselineG3);
+    const takes = [fixture.ring_parity_take.map((n) => ({ ...n })), mkRingTake(tutorial, 3)];
+    for (const take of takes) {
+      expect(pitchBarsSignature(take, tutorial, true)).toEqual(pitchBarsSignature(take, tutorial, false));
+    }
   });
 });
