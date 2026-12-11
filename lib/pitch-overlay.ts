@@ -2,8 +2,10 @@ import { alignWithShift, pitchDistance } from "@/lib/align";
 import { PITCH_OVERLAY_VERSION } from "@/lib/constants";
 import { bestChord, chordsInText, firstChordInText, pcName, pitchClass } from "@/lib/chord-tones";
 import { notePositionLabel, type LocaleLabel } from "@/lib/fretboard";
-import { tempoCue } from "@/lib/tempo-cue";
+import { tempoMismatch, tempoObservedLabel, tempoTargetLabel } from "@/lib/tempo-cue";
+import { isPitchErrorCode, pitchErrorCodeFromMetrics } from "@/lib/pitch-error";
 import {
+  formatClock,
   midiFromNote,
   type CompareIssue,
   type CompareObservations,
@@ -20,6 +22,7 @@ export type HeardPitchNote = {
   string?: number;
   fret?: number;
   visible?: boolean;
+  confidence?: number;
 };
 
 export function pitchNotesFromMetrics(metrics: unknown): HeardPitchNote[] {
@@ -34,6 +37,7 @@ export function pitchNotesFromMetrics(metrics: unknown): HeardPitchNote[] {
 }
 
 export function pitchErrorFromMetrics(metrics: unknown): string | null {
+  if (pitchErrorCodeFromMetrics(metrics)) return null;
   if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) return null;
   const error = (metrics as { pitch_error?: unknown }).pitch_error;
   return typeof error === "string" && error.trim() ? error : null;
@@ -46,8 +50,10 @@ export function needsPitchOverlay(metrics: unknown) {
   const row = metrics as {
     pitch_notes?: unknown;
     pitch_error?: unknown;
+    pitch_error_code?: unknown;
     pitch_overlay_version?: unknown;
   };
+  if (isPitchErrorCode(row.pitch_error_code) && row.pitch_error_code === "not_installed") return true;
   if (typeof row.pitch_error === "string" && /not installed/i.test(row.pitch_error)) return true;
   if (!Array.isArray(row.pitch_notes)) return true;
   return row.pitch_overlay_version !== PITCH_OVERLAY_VERSION;
@@ -95,7 +101,11 @@ function sectionChords(score: ScoreJson | null) {
   return score.sections.flatMap((section) => section.chords);
 }
 
-const PRESENCE_WINDOW = 0.15;
+const PRESENCE_WINDOW = 0.28;
+const TUNING_CENTS_BAR = 25;
+const CLIPPING_WEAK = 0.02;
+const FACT_CONFIDENCE_MIN = 0.75;
+const MAX_FACT_BARS = 2;
 
 type LickMismatch = {
   want: HeardPitchNote;
@@ -104,6 +114,7 @@ type LickMismatch = {
   semitone: boolean;
   energy: number;
   onset: number;
+  windowCount: number;
 };
 
 type LickCompare = {
@@ -113,6 +124,7 @@ type LickCompare = {
   mismatches: LickMismatch[];
   matchedRatio: number;
   alignmentCost: number;
+  expectedCount: number;
 };
 
 function evidence(partial: Partial<FactEvidence>): FactEvidence {
@@ -120,6 +132,53 @@ function evidence(partial: Partial<FactEvidence>): FactEvidence {
     pitchClassEnergy: partial.pitchClassEnergy ?? null,
     alignmentCost: partial.alignmentCost ?? null,
     onsetProbability: partial.onsetProbability ?? null,
+  };
+}
+
+function clamp01(value: number) {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** A clean miss stays a bar; messy pairing (cost near the lick length) falls under 0.75. */
+function missConfidence(row: LickMismatch, alignmentCost: number, expectedCount: number) {
+  const density = alignmentCost / Math.max(expectedCount, 1);
+  let conf = 0.95 - density * 0.25;
+  if (row.semitone) conf += 0.03;
+  if (row.windowCount >= 3) conf -= 0.15;
+  if (duration(row.want) < 0.1) conf -= 0.08;
+  return clamp01(conf);
+}
+
+function chordConfidence(rootEnergy: number) {
+  return clamp01(1 - rootEnergy / 0.25);
+}
+
+function recordingTip(locale: LocaleLabel) {
+  return locale === "en"
+    ? "Move the phone closer and record in a quiet room."
+    : "Đưa điện thoại lại gần và thu ở chỗ yên tĩnh.";
+}
+
+function checkHint(tStart: number, locale: LocaleLabel) {
+  const clock = formatClock(tStart);
+  return locale === "en" ? `Check this part at ${clock}.` : `Nghe lại đoạn ${clock}.`;
+}
+
+function recordingIsWeak(input: { clippingRatio?: number | null }) {
+  return input.clippingRatio != null && input.clippingRatio >= CLIPPING_WEAK;
+}
+
+function gatePitchIssues(issues: CompareIssue[], locale: LocaleLabel, reserved: CompareIssue | null = null) {
+  const slots = reserved ? Math.max(MAX_FACT_BARS - 1, 0) : MAX_FACT_BARS;
+  const strong = issues
+    .filter((issue) => issue.confidence >= FACT_CONFIDENCE_MIN)
+    .sort((a, b) => b.confidence - a.confidence)
+    .slice(0, slots);
+  const dropped = issues.find((issue) => issue.confidence < FACT_CONFIDENCE_MIN && issue.tStart != null);
+  const kept = reserved ? [reserved, ...strong] : strong;
+  return {
+    kept,
+    hint: kept.length === 0 && dropped?.tStart != null ? checkHint(dropped.tStart, locale) : null,
   };
 }
 
@@ -135,7 +194,7 @@ function shiftIssue(heard: HeardPitchNote[], shift: number, alignmentCost: numbe
     tEnd: null,
     expected: "original pitch",
     observed: `+${shift} semitones`,
-    confidence: 0.8,
+    confidence: 0.9,
     verdict: null,
     verdictAt: null,
     evidence: evidence({ alignmentCost, pitchClassEnergy: 1, onsetProbability: 1 }),
@@ -150,10 +209,25 @@ function tuningIssue(heard: HeardPitchNote[], semitonesFlat: number, alignmentCo
     tEnd: null,
     expected: "original pitch",
     observed: `tuned ${Math.abs(semitonesFlat)} semitone flat`,
-    confidence: 0.8,
+    confidence: 0.95,
     verdict: null,
     verdictAt: null,
     evidence: evidence({ alignmentCost, pitchClassEnergy: 0, onsetProbability: 1 }),
+  };
+}
+
+function centsTuneIssue(heard: HeardPitchNote[], locale: LocaleLabel): CompareIssue {
+  return {
+    type: "wrong_pitch_semitone",
+    bar: null,
+    tStart: heard[0]?.tStart ?? 0,
+    tEnd: null,
+    expected: locale === "en" ? "in tune" : "đúng dây",
+    observed: locale === "en" ? "tune your guitar" : "chỉnh dây guitar",
+    confidence: 0.95,
+    verdict: null,
+    verdictAt: null,
+    evidence: evidence({ pitchClassEnergy: 0, alignmentCost: null, onsetProbability: 1 }),
   };
 }
 
@@ -164,20 +238,20 @@ function issuesFromLick(
 ): CompareIssue[] {
   if (compared.tuningFlat < 0) return [tuningIssue(heard, compared.tuningFlat, compared.alignmentCost)];
   if (compared.shift > 0 && compared.shift <= 7) return [shiftIssue(heard, compared.shift, compared.alignmentCost)];
-  return compared.mismatches.map(({ want, got, targetT, semitone, energy, onset }) => ({
-    type: semitone ? "wrong_pitch_semitone" : "melody_note_missing",
+  return compared.mismatches.map((row) => ({
+    type: row.semitone ? "wrong_pitch_semitone" : "melody_note_missing",
     bar: null,
-    tStart: got?.tStart ?? targetT,
-    tEnd: got?.tEnd ?? null,
-    expected: scoreNoteLabel(want, locale),
-    observed: semitone && got ? scoreNoteLabel(got, locale) : "missing",
-    confidence: 0.8,
+    tStart: row.got?.tStart ?? row.targetT,
+    tEnd: row.got?.tEnd ?? null,
+    expected: scoreNoteLabel(row.want, locale),
+    observed: row.semitone && row.got ? scoreNoteLabel(row.got, locale) : "missing",
+    confidence: missConfidence(row, compared.alignmentCost, compared.expectedCount),
     verdict: null,
     verdictAt: null,
     evidence: evidence({
-      pitchClassEnergy: energy,
+      pitchClassEnergy: row.energy,
       alignmentCost: compared.alignmentCost,
-      onsetProbability: onset,
+      onsetProbability: row.onset,
     }),
   }));
 }
@@ -203,18 +277,256 @@ function rankMismatches(rows: LickMismatch[]) {
       const distance = (row: LickMismatch) => (row.got ? pitchDistance(row.want.midi, row.got.midi) : 6);
       return distance(b) - distance(a);
     })
-    .slice(0, 4);
+    .slice(0, 8);
 }
 
+/** True when the reference sequence carries real onsets (tutorial pitch), not score melody placeholders. */
+function sequenceHasTiming(notes: HeardPitchNote[]) {
+  const usable = usableNotes(notes);
+  if (usable.length < 2) return false;
+  const starts = usable.map((note) => note.tStart);
+  return Math.max(...starts) - Math.min(...starts) >= 0.3;
+}
+
+const QUICK_REPEAT_REF_GAP = 0.4;
+const QUICK_REPEAT_ONSET = 0.12;
+const GHOST_MELODY_OCTAVE = 12;
+const GHOST_ISOLATION_SEMITONES = 5;
+const GHOST_ONSET_TOL_S = 0.08;
+/** Semitone intervals from a low artifact pitch to a coincident melody fundamental. */
+const GHOST_HARMONIC_ABOVE = [12, 19, 24, 28] as const;
+
+function referenceAnchors(
+  reference: HeardPitchNote[],
+  heard: HeardPitchNote[],
+  assigned: Map<number, number>,
+) {
+  const anchors: { refT: number; heardT: number }[] = [];
+  for (const [expectedIndex, heardIndex] of assigned) {
+    const ref = reference[expectedIndex];
+    const h = heard[heardIndex];
+    if (!ref || !h) continue;
+    anchors.push({ refT: ref.tStart, heardT: h.tStart });
+  }
+  return anchors.sort((a, b) => a.refT - b.refT);
+}
+
+/** Map a reference onset onto the take clock using DTW anchor pairs; falls back to span stretch. */
+function mapReferenceTime(
+  t: number,
+  reference: HeardPitchNote[],
+  heard: HeardPitchNote[],
+  assigned: Map<number, number>,
+) {
+  const anchors = referenceAnchors(reference, heard, assigned);
+  if (anchors.length >= 2) {
+    if (t <= anchors[0].refT) {
+      const a = anchors[0];
+      const b = anchors[1];
+      const slope = (b.heardT - a.heardT) / Math.max(b.refT - a.refT, 0.01);
+      return a.heardT + (t - a.refT) * slope;
+    }
+    const last = anchors[anchors.length - 1];
+    const prev = anchors[anchors.length - 2];
+    if (t >= last.refT) {
+      const slope = (last.heardT - prev.heardT) / Math.max(last.refT - prev.refT, 0.01);
+      return last.heardT + (t - last.refT) * slope;
+    }
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a = anchors[i];
+      const b = anchors[i + 1];
+      if (t >= a.refT && t <= b.refT) {
+        const u = (t - a.refT) / Math.max(b.refT - a.refT, 0.01);
+        return a.heardT + u * (b.heardT - a.heardT);
+      }
+    }
+  }
+  if (anchors.length === 1) {
+    return anchors[0].heardT + (t - anchors[0].refT);
+  }
+  return mapTutorialTime(t, reference, heard);
+}
+
+function previousSamePitchRefGap(reference: HeardPitchNote[], index: number) {
+  const pc = pitchClass(reference[index].midi);
+  for (let j = index - 1; j >= 0; j--) {
+    if (pitchClass(reference[j].midi) === pc) {
+      return reference[index].tStart - reference[j].tStart;
+    }
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
+function onsetTolerance(refGap: number) {
+  return refGap < QUICK_REPEAT_REF_GAP ? QUICK_REPEAT_ONSET : PRESENCE_WINDOW;
+}
+
+function presenceCenters(
+  want: HeardPitchNote,
+  targetT: number,
+  mappedT: number | null,
+) {
+  const centers = [targetT];
+  if (mappedT != null && Math.abs(mappedT - targetT) > 0.05) centers.push(mappedT);
+  return centers;
+}
+
+function inPresenceWindow(noteT: number, centers: number[]) {
+  return centers.some((center) => Math.abs(noteT - center) <= PRESENCE_WINDOW);
+}
+
+/**
+ * Pitch is present when an onset is in the windows, or at the mapped slot.
+ * A claimed onset counts only when it re-attacks at the mapped slot; quick repeated
+ * pitches in the score never reuse a held note from the prior repeat.
+ */
+function expectedIndexForHeard(assigned: Map<number, number>, heardIndex: number) {
+  for (const [expectedIndex, index] of assigned) {
+    if (index === heardIndex) return expectedIndex;
+  }
+  return null;
+}
+
+function sustainFromEarlierRepeat(
+  expected: HeardPitchNote[],
+  expectedIndex: number,
+  heardIndex: number | undefined,
+  refGap: number,
+  assigned: Map<number, number>,
+  want: HeardPitchNote,
+) {
+  if (refGap >= QUICK_REPEAT_REF_GAP) return false;
+  const pairedExpected = expectedIndexForHeard(assigned, heardIndex ?? -1);
+  if (pairedExpected == null) return false;
+  if (pairedExpected >= expectedIndex) return false;
+  return pitchClass(expected[pairedExpected].midi) === pitchClass(want.midi);
+}
+
+function expectedPitchPresent(
+  heard: HeardPitchNote[],
+  want: HeardPitchNote,
+  expected: HeardPitchNote[],
+  expectedIndex: number,
+  centers: number[],
+  targetT: number,
+  mappedT: number | null,
+  refGap: number,
+  claimed: Set<number>,
+  heardIndex: number | undefined,
+  assigned: Map<number, number>,
+) {
+  const slotTol = mappedT != null ? onsetTolerance(refGap) : PRESENCE_WINDOW;
+  for (let index = 0; index < heard.length; index++) {
+    const note = heard[index];
+    if (pitchDistance(note.midi, want.midi) !== 0) continue;
+    const inWindow = inPresenceWindow(note.tStart, centers);
+    const onSlot = mappedT != null && Math.abs(note.tStart - mappedT) <= slotTol;
+    if (!inWindow && !onSlot) continue;
+    if (claimed.has(index) && index !== heardIndex) {
+      if (sustainFromEarlierRepeat(expected, expectedIndex, index, refGap, assigned, want)) continue;
+      if (!onSlot) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+function medianExpectedMidi(expected: HeardPitchNote[]) {
+  const midis = expected.map((note) => note.midi).sort((a, b) => a - b);
+  if (midis.length === 0) return 60;
+  const mid = Math.floor(midis.length / 2);
+  return midis.length % 2 === 1 ? midis[mid]! : (midis[mid - 1]! + midis[mid]!) / 2;
+}
+
+function expectedNoteWithinSemitones(expected: HeardPitchNote[], index: number, midi: number, within: number) {
+  for (let j = 0; j < expected.length; j++) {
+    if (j === index) continue;
+    if (Math.abs(expected[j]!.midi - midi) <= within) return true;
+  }
+  return false;
+}
+
+function noteEndTime(note: HeardPitchNote) {
+  if (note.tEnd != null && note.tEnd > note.tStart) return note.tEnd;
+  return note.tStart + duration(note);
+}
+
+function noteLengthS(note: HeardPitchNote) {
+  return Math.max(noteEndTime(note) - note.tStart, 0);
+}
+
+function harmonicSemitonesAbove(lowMidi: number, melodyMidi: number) {
+  const delta = melodyMidi - lowMidi;
+  return GHOST_HARMONIC_ABOVE.some((interval) => interval === delta);
+}
+
+function timesCoincideWithMelody(low: HeardPitchNote, melody: HeardPitchNote) {
+  const lowEnd = noteEndTime(low);
+  const melodyEnd = noteEndTime(melody);
+  const onsetClose = Math.abs(low.tStart - melody.tStart) <= GHOST_ONSET_TOL_S;
+  const soundingDuring = low.tStart < melodyEnd && lowEnd > melody.tStart;
+  if (!onsetClose && !soundingDuring) return false;
+  return noteLengthS(low) <= noteLengthS(melody) + 0.001;
+}
+
+/**
+ * Tutorial-timed reference only: a far-low expected row that coincides with a real melody
+ * pitch at octave / twelfth / double-octave (+ fifth) spacing.
+ */
+function isGhostExpectedNote(
+  expected: HeardPitchNote[],
+  index: number,
+  want: HeardPitchNote,
+  tutorialTimedReference: boolean,
+) {
+  if (!tutorialTimedReference) return false;
+  const median = medianExpectedMidi(expected);
+  if (want.midi >= median - GHOST_MELODY_OCTAVE) return false;
+  if (expectedNoteWithinSemitones(expected, index, want.midi, GHOST_ISOLATION_SEMITONES)) return false;
+  for (let j = 0; j < expected.length; j++) {
+    if (j === index) continue;
+    const partner = expected[j]!;
+    if (partner.midi < median - GHOST_MELODY_OCTAVE) continue;
+    if (!harmonicSemitonesAbove(want.midi, partner.midi)) continue;
+    if (timesCoincideWithMelody(want, partner)) return true;
+  }
+  return false;
+}
+
+type CompareSequenceOptions = {
+  /** When false, v13 behaviour (no harmonic ghost filter). */
+  harmonicGhostFilter?: boolean;
+  /** Tutorial pitch reference with real onsets (not score melody placeholders). */
+  tutorialTimedReference?: boolean;
+};
+
 /** Align the expected sequence, then flag a note only when its pitch is absent nearby. */
-function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): LickCompare | null {
+function compareSequence(
+  expected: HeardPitchNote[],
+  heard: HeardPitchNote[],
+  options: CompareSequenceOptions = {},
+): LickCompare | null {
   if (expected.length < 3 || heard.length === 0) return null;
   const aligned = alignWithShift(expected, heard);
   if (aligned.shift > 0 && aligned.shift <= 7) {
-    return { shift: aligned.shift, tuningFlat: 0, mismatches: [], matchedRatio: 1, alignmentCost: aligned.cost };
+    return {
+      shift: aligned.shift,
+      tuningFlat: 0,
+      mismatches: [],
+      matchedRatio: 1,
+      alignmentCost: aligned.cost,
+      expectedCount: expected.length,
+    };
   }
   if (aligned.shift < 0) {
-    return { shift: 0, tuningFlat: aligned.shift, mismatches: [], matchedRatio: 1, alignmentCost: aligned.cost };
+    return {
+      shift: 0,
+      tuningFlat: aligned.shift,
+      mismatches: [],
+      matchedRatio: 1,
+      alignmentCost: aligned.cost,
+      expectedCount: expected.length,
+    };
   }
   const assigned = new Map<number, number>();
   for (const step of aligned.steps) {
@@ -222,26 +534,61 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
     assigned.set(step.expectedIndex, step.heardIndex);
   }
   const claimed = new Set(assigned.values());
+  const useReferenceClock = sequenceHasTiming(expected);
+  const tutorialTimedReference =
+    options.tutorialTimedReference === true ||
+    (options.tutorialTimedReference !== false && useReferenceClock);
+  const harmonicGhostFilter = options.harmonicGhostFilter !== false;
   const mismatches: LickMismatch[] = [];
   let matched = 0;
   for (let i = 0; i < expected.length; i++) {
     const want = expected[i];
     const heardIndex = assigned.get(i);
     const targetT = heardIndex != null ? heard[heardIndex].tStart : gapTime(i, heard, assigned);
+    const mappedT = useReferenceClock ? mapReferenceTime(want.tStart, expected, heard, assigned) : null;
+    const refGap = useReferenceClock ? previousSamePitchRefGap(expected, i) : Number.POSITIVE_INFINITY;
+    const centers = presenceCenters(want, targetT, mappedT);
     const window = heard.filter((note, index) => {
-      if (Math.abs(note.tStart - targetT) > PRESENCE_WINDOW) return false;
+      if (!inPresenceWindow(note.tStart, centers)) return false;
       if (claimed.has(index) && index !== heardIndex) return false;
       return true;
     });
-    const exact = window.filter((note) => pitchDistance(note.midi, want.midi) === 0);
-    if (exact.length > 0) {
+    let present = false;
+    if (refGap < QUICK_REPEAT_REF_GAP) {
+      const tight = heard.filter((note, index) => {
+        if (Math.abs(note.tStart - targetT) > PRESENCE_WINDOW) return false;
+        if (claimed.has(index) && index !== heardIndex) return false;
+        return pitchDistance(note.midi, want.midi) === 0;
+      });
+      present = tight.length > 0;
+    } else {
+      present = expectedPitchPresent(
+        heard,
+        want,
+        expected,
+        i,
+        centers,
+        targetT,
+        mappedT,
+        refGap,
+        claimed,
+        heardIndex,
+        assigned,
+      );
+    }
+    if (present) {
+      matched += 1;
+      continue;
+    }
+    if (harmonicGhostFilter && isGhostExpectedNote(expected, i, want, tutorialTimedReference)) {
       matched += 1;
       continue;
     }
     const near = window.filter((note) => pitchDistance(note.midi, want.midi) === 1);
     const got = near.length > 0 ? loudest(near) : null;
     const weight = window.reduce((sum, note) => sum + duration(note), 0);
-    const energy = weight === 0 ? 0 : exact.reduce((sum, note) => sum + duration(note), 0) / weight;
+    const exactInWindow = window.filter((note) => pitchDistance(note.midi, want.midi) === 0);
+    const energy = weight === 0 ? 0 : exactInWindow.reduce((sum, note) => sum + duration(note), 0) / weight;
     mismatches.push({
       want,
       got,
@@ -249,6 +596,7 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
       semitone: got != null,
       energy,
       onset: got ? Math.min(1, duration(got)) : 0,
+      windowCount: window.length,
     });
   }
   return {
@@ -257,29 +605,39 @@ function compareSequence(expected: HeardPitchNote[], heard: HeardPitchNote[]): L
     mismatches: rankMismatches(mismatches),
     matchedRatio: matched / expected.length,
     alignmentCost: aligned.cost,
+    expectedCount: expected.length,
   };
 }
 
-function melodyCompare(heard: HeardPitchNote[], score: ScoreJson | null): LickCompare | null {
+function melodyCompare(heard: HeardPitchNote[], score: ScoreJson | null, harmonicGhostFilter: boolean): LickCompare | null {
   const expected = expectedMelody(score);
   const notes = usableNotes(heard);
   if (expected.length < 3 || notes.length === 0) return null;
   return compareSequence(
     expected.map((row) => ({ tStart: 0, tEnd: null, midi: row.midi, name: row.name })),
     notes,
+    { harmonicGhostFilter, tutorialTimedReference: false },
   );
 }
 
-function tutorialCompare(heard: HeardPitchNote[], tutorial: HeardPitchNote[]): LickCompare | null {
+function tutorialCompare(
+  heard: HeardPitchNote[],
+  tutorial: HeardPitchNote[],
+  harmonicGhostFilter: boolean,
+): LickCompare | null {
   const expected = usableNotes(tutorial);
   const notes = usableNotes(heard);
   if (expected.length < 3 || !isMostlyMelody(expected) || notes.length === 0) return null;
-  return compareSequence(expected, notes);
+  const timed = sequenceHasTiming(expected);
+  return compareSequence(expected, notes, {
+    harmonicGhostFilter,
+    tutorialTimedReference: timed,
+  });
 }
 
 /** Lick notes whose pitch is missing. A constant key shift returns no per-note pairs. */
 export function pitchMismatches(heard: HeardPitchNote[], tutorial: HeardPitchNote[]) {
-  const compared = tutorialCompare(heard, tutorial);
+  const compared = tutorialCompare(heard, tutorial, true);
   if (!compared || compared.shift !== 0) return [];
   return compared.mismatches.flatMap((row) => (row.got ? [{ want: row.want, got: row.got }] : []));
 }
@@ -429,7 +787,7 @@ function chordIssues(
   const useSpans = Boolean(spans && windows.length >= 2 && spans.length === windows.length);
   const limited = windows.slice(0, 8);
   const issues: CompareIssue[] = [];
-  for (let i = 0; i < limited.length && issues.length < 4; i++) {
+  for (let i = 0; i < limited.length && issues.length < 8; i++) {
     const cue = limited[i];
     const parsed = firstChordInText(cue.topic) || firstChordInText(cue.instruction);
     if (!parsed) continue;
@@ -452,7 +810,7 @@ function chordIssues(
       tEnd: stamp.tEnd,
       expected: parsed.symbol,
       observed: "not ringing",
-      confidence: 0.8,
+      confidence: chordConfidence(rootEnergy),
       verdict: null,
       verdictAt: null,
       evidence: evidence({ pitchClassEnergy: rootEnergy, alignmentCost: null, onsetProbability: null }),
@@ -469,6 +827,11 @@ export type PitchOverlayContext = {
   takeBpm?: number | null;
   referenceBpm?: number | null;
   allowFasterTempo?: boolean;
+  clippingRatio?: number | null;
+  rmsMean?: number | null;
+  tuningCents?: number | null;
+  /** When false, compare matches pitch-overlay-v13 (no harmonic ghost suppression). Default true. */
+  harmonicGhostFilter?: boolean;
 };
 
 export function judgePitchTake(input: {
@@ -477,8 +840,10 @@ export function judgePitchTake(input: {
   silenceRatio?: number | null;
   durationS?: number | null;
   matchedRatio?: number | null;
+  clippingRatio?: number | null;
 }): "ok" | "weak" {
   if (input.pitchError) return "weak";
+  if (recordingIsWeak(input)) return "weak";
   if (input.usable < 3) return "weak";
   const duration = input.durationS ?? 0;
   const silence = input.silenceRatio ?? 0;
@@ -490,17 +855,20 @@ export function judgePitchTake(input: {
 const UNSAFE_FACT = /\b(buzz|mute|strum(?:ming|-direction)?)\b/i;
 
 function tempoIssue(context: PitchOverlayContext): CompareIssue | null {
-  const line = tempoCue(context.referenceBpm ?? null, context.takeBpm ?? null, context.locale === "en" ? "en" : "vi", {
-    allowFaster: context.allowFasterTempo === true,
-  });
-  if (!line) return null;
+  const locale = context.locale === "en" ? "en" : "vi";
+  const reference = context.referenceBpm ?? null;
+  const take = context.takeBpm ?? null;
+  const direction = tempoMismatch(reference, take);
+  if (reference == null || take == null || !direction) return null;
+  const allowFaster = context.allowFasterTempo === true;
+  if (direction === "slow" && !allowFaster) return null;
   return {
     type: "tempo_vs_target",
     bar: null,
     tStart: 0,
     tEnd: null,
-    expected: String(Math.round(context.referenceBpm ?? 0)),
-    observed: String(Math.round(context.takeBpm ?? 0)),
+    expected: tempoTargetLabel(reference, locale),
+    observed: tempoObservedLabel(take, direction, locale),
     confidence: 0.8,
     verdict: null,
     verdictAt: null,
@@ -529,8 +897,8 @@ function keptGeminiIssues(issues: CompareIssue[]) {
 
 /**
  * Basic Pitch is the pitch source. Gemini does not write tempo, chord, or melody facts.
- * A missing melody note is a pitch class absent within 150ms. A 1-semitone miss is a teacher bar.
- * A flat guitar is a tuning offset, not a capo. Chord facts only say the expected chord did not ring.
+ * A missing melody note is a pitch class absent within 280ms. A 1-semitone miss is a teacher bar.
+ * Cents of detune are a tune line, not per-note misses. Chord facts only say the expected chord did not ring.
  */
 export function overlayPitchIssues(
   observations: CompareObservations,
@@ -543,19 +911,47 @@ export function overlayPitchIssues(
   const locale: LocaleLabel = context.locale === "en" ? "en" : "vi";
   const other = keptGeminiIssues(observations.issues);
   const usable = usableNotes(heard);
+  const recordingWeak = recordingIsWeak({ clippingRatio: context.clippingRatio });
+  if (recordingWeak) {
+    return {
+      ...observations,
+      pitchJudge: "weak",
+      issues: other,
+      nextPractice: recordingTip(locale),
+    };
+  }
+
+  const cents = context.tuningCents;
+  if (cents != null && Number.isFinite(cents) && Math.abs(cents) >= TUNING_CENTS_BAR) {
+    const pitchJudge = judgePitchTake({
+      usable: usable.length,
+      pitchError: context.pitchError,
+      silenceRatio: context.silenceRatio,
+      durationS: context.durationS,
+    });
+    const tune = centsTuneIssue(usable, locale);
+    const tempo = pitchJudge === "weak" ? null : tempoIssue(context);
+    return {
+      ...observations,
+      pitchJudge,
+      issues: pitchJudge === "weak" ? other : [...other, tune, ...(tempo ? [tempo] : [])],
+    };
+  }
+
   const melody = expectedMelody(score);
   const chords = sectionChords(score);
   let matchedRatio: number | null = null;
   let pitchIssues: CompareIssue[] = [];
+  const harmonicGhostFilter = context.harmonicGhostFilter !== false;
   if (usable.length >= 3) {
     if (tutorialNotes.length >= 3 && isMostlyMelody(tutorialNotes)) {
-      const compared = tutorialCompare(heard, tutorialNotes);
+      const compared = tutorialCompare(heard, tutorialNotes, harmonicGhostFilter);
       if (compared) {
         matchedRatio = compared.matchedRatio;
         pitchIssues = issuesFromLick(compared, usable, locale);
       }
     } else if (melody.length >= 3 && melody.length >= chords.length) {
-      const compared = melodyCompare(heard, score);
+      const compared = melodyCompare(heard, score, harmonicGhostFilter);
       if (compared) {
         matchedRatio = compared.matchedRatio;
         pitchIssues = issuesFromLick(compared, usable, locale);
@@ -570,12 +966,14 @@ export function overlayPitchIssues(
     silenceRatio: context.silenceRatio,
     durationS: context.durationS,
     matchedRatio,
+    clippingRatio: context.clippingRatio,
   });
-  const tempo = tempoIssue(context);
-  const base = pitchJudge === "weak" ? other : [...other, ...pitchIssues];
+  const tempo = pitchJudge === "weak" ? null : tempoIssue(context);
+  const gated = gatePitchIssues(pitchIssues, locale, tempo);
   return {
     ...observations,
     pitchJudge,
-    issues: tempo ? [...base, tempo] : base,
+    nextPractice: gated.hint || observations.nextPractice || "",
+    issues: pitchJudge === "weak" ? other : [...other, ...gated.kept],
   };
 }

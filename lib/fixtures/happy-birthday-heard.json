@@ -1,0 +1,180 @@
+{
+  "__comment": "Synthetic Happy Birthday heard notes only. Melody-aligned timing with seeded jitter (ring 1.5). Not from student recordings.",
+  "ring_parity_take": [
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 0.177,
+      "tEnd": 0.582,
+      "confidence": 0.85
+    },
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 0.532,
+      "tEnd": 0.735,
+      "confidence": 0.85
+    },
+    {
+      "name": "A3",
+      "midi": 57,
+      "tStart": 0.522,
+      "tEnd": 1.332,
+      "confidence": 0.85
+    },
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 1.199,
+      "tEnd": 2.009,
+      "confidence": 0.85
+    },
+    {
+      "name": "C4",
+      "midi": 60,
+      "tStart": 1.81,
+      "tEnd": 2.62,
+      "confidence": 0.85
+    },
+    {
+      "name": "B3",
+      "midi": 59,
+      "tStart": 2.419,
+      "tEnd": 4.039,
+      "confidence": 0.85
+    },
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 3.657,
+      "tEnd": 4.062,
+      "confidence": 0.85
+    },
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 3.808,
+      "tEnd": 4.01,
+      "confidence": 0.85
+    },
+    {
+      "name": "A3",
+      "midi": 57,
+      "tStart": 4.099,
+      "tEnd": 4.909,
+      "confidence": 0.85
+    },
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 4.743,
+      "tEnd": 5.553,
+      "confidence": 0.85
+    },
+    {
+      "name": "D4",
+      "midi": 62,
+      "tStart": 5.165,
+      "tEnd": 5.975,
+      "confidence": 0.85
+    },
+    {
+      "name": "C4",
+      "midi": 60,
+      "tStart": 5.89,
+      "tEnd": 7.51,
+      "confidence": 0.85
+    },
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 7.042,
+      "tEnd": 7.447,
+      "confidence": 0.85
+    },
+    {
+      "name": "G3",
+      "midi": 55,
+      "tStart": 7.329,
+      "tEnd": 7.532,
+      "confidence": 0.85
+    },
+    {
+      "name": "G4",
+      "midi": 67,
+      "tStart": 7.592,
+      "tEnd": 8.402,
+      "confidence": 0.85
+    },
+    {
+      "name": "E4",
+      "midi": 64,
+      "tStart": 8.081,
+      "tEnd": 8.891,
+      "confidence": 0.85
+    },
+    {
+      "name": "C4",
+      "midi": 60,
+      "tStart": 8.791,
+      "tEnd": 9.601,
+      "confidence": 0.85
+    },
+    {
+      "name": "B3",
+      "midi": 59,
+      "tStart": 9.399,
+      "tEnd": 10.209,
+      "confidence": 0.85
+    },
+    {
+      "name": "A3",
+      "midi": 57,
+      "tStart": 9.933,
+      "tEnd": 11.553,
+      "confidence": 0.85
+    },
+    {
+      "name": "F4",
+      "midi": 65,
+      "tStart": 11.085,
+      "tEnd": 11.49,
+      "confidence": 0.85
+    },
+    {
+      "name": "F4",
+      "midi": 65,
+      "tStart": 11.4,
+      "tEnd": 11.602,
+      "confidence": 0.85
+    },
+    {
+      "name": "E4",
+      "midi": 64,
+      "tStart": 11.507,
+      "tEnd": 12.317,
+      "confidence": 0.85
+    },
+    {
+      "name": "C4",
+      "midi": 60,
+      "tStart": 12.135,
+      "tEnd": 12.945,
+      "confidence": 0.85
+    },
+    {
+      "name": "D4",
+      "midi": 62,
+      "tStart": 12.785,
+      "tEnd": 13.595,
+      "confidence": 0.85
+    },
+    {
+      "name": "C4",
+      "midi": 60,
+      "tStart": 13.281,
+      "tEnd": 14.901,
+      "confidence": 0.85
+    }
+  ]
+}

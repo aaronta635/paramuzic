@@ -65,6 +65,17 @@ def rms_frames(samples: list[float], rate: int, hop_s: float = 0.02) -> list[flo
     return out or [0.0]
 
 
+def clipping_ratio(samples: list[float], peak: float = 0.99) -> float:
+    n = len(samples)
+    if n == 0:
+        return 0.0
+    clipped = 0
+    for x in samples:
+        if x > peak or x < -peak:
+            clipped += 1
+    return clipped / n
+
+
 def onsets(rms: list[float], hop_s: float) -> list[float]:
     if len(rms) < 4:
         return []
@@ -105,10 +116,32 @@ def metrics_stdlib(samples: list[float], rate: int) -> dict:
         "rms_mean": round(rms_mean, 5),
         "rms_std": round(math.sqrt(rms_var), 5),
         "silence_ratio": round(silence_ratio, 4),
+        "clipping_ratio": round(clipping_ratio(samples), 4),
         "onset_count": len(times),
         "tempo_bpm": None if tempo_bpm is None else round(tempo_bpm, 2),
         "tempo_stability": None if tempo_stability is None else round(tempo_stability, 4),
+        "tuning_cents": None,
     }
+
+
+def resolve_tempo_bpm(onset_bpm: float | None, beat_bpm: float | None) -> float | None:
+    if (
+        onset_bpm is not None
+        and beat_bpm is not None
+        and onset_bpm > 0
+        and beat_bpm > 0
+    ):
+        beat_over_onset = beat_bpm / onset_bpm
+        if beat_over_onset >= 1.7:
+            return onset_bpm
+        if beat_over_onset <= 1 / 1.7:
+            return beat_bpm
+        return round((onset_bpm + beat_bpm) / 2, 2)
+
+    primary = onset_bpm if onset_bpm is not None else beat_bpm
+    if primary is None or primary <= 0:
+        return None
+    return primary
 
 
 def metrics_librosa(wav_path: str) -> dict | None:
@@ -127,25 +160,36 @@ def metrics_librosa(wav_path: str) -> dict | None:
     silence_ratio = float(np.mean(rms < silence_cut)) if len(rms) else 0.0
     onset_frames = librosa.onset.onset_detect(y=y, sr=sr, units="frames")
     times = librosa.frames_to_time(onset_frames, sr=sr)
-    tempo_bpm = None
+    onset_tempo_bpm = None
     tempo_stability = None
     if len(times) >= 5:
         iois = np.diff(times)
         if len(iois) >= 4 and float(np.mean(iois)) > 0:
-            tempo_bpm = float(60.0 / np.mean(iois))
+            onset_tempo_bpm = float(60.0 / np.mean(iois))
             tempo_stability = float(np.std(iois))
+    beat_tempo_bpm = None
     beat_tempo = librosa.beat.tempo(y=y, sr=sr)
     if beat_tempo is not None and len(beat_tempo):
-        tempo_bpm = float(beat_tempo[0])
+        beat_tempo_bpm = float(beat_tempo[0])
+    tempo_bpm = resolve_tempo_bpm(onset_tempo_bpm, beat_tempo_bpm)
+    tuning_cents = None
+    try:
+        tuning_cents = round(float(librosa.estimate_tuning(y=y, sr=sr)) * 100, 1)
+    except Exception:
+        tuning_cents = None
     return {
         "backend": "librosa",
         "duration_s": round(duration_s, 3),
         "rms_mean": round(rms_mean, 5),
         "rms_std": round(rms_std, 5),
         "silence_ratio": round(silence_ratio, 4),
+        "clipping_ratio": round(float(np.mean(np.abs(y) > 0.99)) if len(y) else 0.0, 4),
         "onset_count": int(len(times)),
+        "onset_tempo_bpm": None if onset_tempo_bpm is None else round(onset_tempo_bpm, 2),
+        "beat_tempo_bpm": None if beat_tempo_bpm is None else round(beat_tempo_bpm, 2),
         "tempo_bpm": None if tempo_bpm is None else round(tempo_bpm, 2),
         "tempo_stability": None if tempo_stability is None else round(tempo_stability, 4),
+        "tuning_cents": tuning_cents,
     }
 
 

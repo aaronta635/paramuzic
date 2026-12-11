@@ -6,11 +6,15 @@ export const PROMPT_VERSION_EN = "draft_reply_en-v4";
 export const TRAIN_PROMPT_VERSION = "train_piece-v4";
 export const COMPARE_PROMPT_VERSION = "compare_take-v6";
 export const EXTRACT_TAKE_PROMPT_VERSION = "extract_take-v2";
-export const PITCH_OVERLAY_VERSION = "pitch-overlay-v8";
+export const PITCH_OVERLAY_VERSION = "pitch-overlay-v14";
 /** Prisma connect_timeout is 8s and pool_timeout is 10s (`lib/prisma-pool.ts`). Thin Next JSON routes abort just after that. */
 export const API_WAIT_MS = 15_000;
 /** storage-js has no HTTP timeout; signed URL / remove are metadata JSON. */
 export const STORAGE_META_WAIT_MS = 10_000;
+/** First attempt when signing piece reference media for view (~3s). */
+export const SIGNED_MEDIA_FIRST_WAIT_MS = 3_000;
+/** Second signing attempt for piece reference media (~2s; ~5s worst case with parallel paths). */
+export const SIGNED_MEDIA_RETRY_WAIT_MS = 2_000;
 /** Worker download of a take (MAX_VIDEO_BYTES) from Cloud Run to Supabase. */
 export const STORAGE_DOWNLOAD_WAIT_MS = 60_000;
 /** Worker upload of a derived wav. */

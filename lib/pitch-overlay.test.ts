@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overlayPitchIssues, pitchNotesFromMetrics, needsPitchOverlay, mapTutorialTime } from "@/lib/pitch-overlay";
+import { overlayPitchIssues, pitchNotesFromMetrics, needsPitchOverlay, mapTutorialTime, judgePitchTake } from "@/lib/pitch-overlay";
 import { PITCH_OVERLAY_VERSION } from "@/lib/constants";
 import type { CompareObservations, ScoreJson } from "@/lib/score-model";
 
@@ -581,6 +581,364 @@ describe("overlayPitchIssues", () => {
       [{ tStart: 0, tEnd: 10, topic: "Am to G", instruction: "Am to G", bar: null }],
     );
     expect(next.issues.filter((issue) => issue.type === "chord")).toEqual([]);
+  });
+
+  it("refuses a clipped recording instead of writing note bars", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 62, name: "D4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 67, name: "G4" },
+      ],
+      melodyScore,
+      [],
+      [],
+      { clippingRatio: 0.08, locale: "en" },
+    );
+    expect(next.pitchJudge).toBe("weak");
+    expect(next.issues.filter((issue) => issue.type === "melody_note_missing")).toEqual([]);
+    expect(next.nextPractice).toMatch(/quiet room/i);
+  });
+
+  it("uses chỗ yên tĩnh on a Vietnamese weak recording", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 62, name: "D4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 67, name: "G4" },
+      ],
+      melodyScore,
+      [],
+      [],
+      { clippingRatio: 0.08, locale: "vi" },
+    );
+    expect(next.pitchJudge).toBe("weak");
+    expect(next.nextPractice).toContain("chỗ yên tĩnh");
+  });
+
+  it("writes one tune line when the guitar is about 40 cents flat", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 64, name: "E4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 67, name: "G4" },
+      ],
+      melodyScore,
+      [],
+      [],
+      { tuningCents: -40, locale: "en" },
+    );
+    expect(next.issues.filter((issue) => issue.type === "wrong_pitch_semitone")).toEqual([
+      expect.objectContaining({ observed: "tune your guitar" }),
+    ]);
+    expect(next.issues.filter((issue) => issue.type === "melody_note_missing")).toEqual([]);
+  });
+
+  it("does not call a wrapped +40-cent reading sharp", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 64, name: "E4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 67, name: "G4" },
+      ],
+      melodyScore,
+      [],
+      [],
+      { tuningCents: 40, locale: "en" },
+    );
+    const tune = next.issues.find((issue) => issue.type === "wrong_pitch_semitone");
+    expect(tune?.observed).toBe("tune your guitar");
+    expect(tune?.observed).not.toMatch(/sharp|flat|cents/i);
+  });
+
+  it("writes a Vietnamese tune line without English words", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 64, name: "E4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 67, name: "G4" },
+      ],
+      melodyScore,
+      [],
+      [],
+      { tuningCents: 40, locale: "vi" },
+    );
+    const tune = next.issues.find((issue) => issue.type === "wrong_pitch_semitone");
+    expect(tune?.expected).toBe("đúng dây");
+    expect(tune?.observed).toBe("chỉnh dây guitar");
+    expect(tune?.observed).not.toMatch(/cents|tune|flat|sharp|xen|chùng|căng/i);
+  });
+
+  it("keeps tempo with the tune line and skips missed notes", () => {
+    const long: ScoreJson = {
+      ...melodyScore,
+      sections: [
+        {
+          name: "A",
+          startBar: 1,
+          endBar: 2,
+          chords: [],
+          melodyNotes: ["C4", "D4", "E4", "F4", "G4", "A4"],
+          lyrics: null,
+        },
+      ],
+    };
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 62, name: "D4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 64, name: "E4" },
+      ],
+      long,
+      [],
+      [],
+      { tuningCents: -40, takeBpm: 110, referenceBpm: 80, locale: "en" },
+    );
+    expect(next.issues.map((issue) => issue.type)).toEqual(["wrong_pitch_semitone", "tempo_vs_target"]);
+    expect(next.issues.filter((issue) => issue.type === "melody_note_missing")).toEqual([]);
+  });
+
+  it("does not write a tune line for a 10-cent offset", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60.1, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 64.1, name: "E4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 67.1, name: "G4" },
+      ],
+      melodyScore,
+      [],
+      [],
+      { tuningCents: 10, locale: "en" },
+    );
+    expect(next.issues.filter((issue) => issue.type === "wrong_pitch_semitone")).toEqual([]);
+    expect(next.issues.filter((issue) => issue.type === "melody_note_missing")).toEqual([]);
+  });
+
+  it("keeps at most two confident bars", () => {
+    const long: ScoreJson = {
+      ...melodyScore,
+      sections: [
+        {
+          name: "A",
+          startBar: 1,
+          endBar: 2,
+          chords: [],
+          melodyNotes: ["C4", "D4", "E4", "F4", "G4", "A4"],
+          lyrics: null,
+        },
+      ],
+    };
+    const next = overlayPitchIssues(emptyObs, [
+      { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+      { tStart: 0.8, tEnd: 1.1, midi: 62, name: "D4" },
+      { tStart: 1.5, tEnd: 1.9, midi: 64, name: "E4" },
+    ], long);
+    const bars = next.issues.filter(
+      (issue) => issue.type === "melody_note_missing" || issue.type === "wrong_pitch_semitone",
+    );
+    expect(bars.length).toBeLessThanOrEqual(2);
+    expect(bars.every((issue) => issue.confidence >= 0.75)).toBe(true);
+  });
+
+  it("labels a slow take as too slow in practice overlay", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 62, name: "D4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 64, name: "E4" },
+      ],
+      melodyScore,
+      [],
+      [],
+      { takeBpm: 52, referenceBpm: 100, allowFasterTempo: true, locale: "en" },
+    );
+    const tempo = next.issues.find((issue) => issue.type === "tempo_vs_target");
+    expect(tempo?.observed).toMatch(/too slow/i);
+    expect(tempo?.expected).toMatch(/target/i);
+  });
+
+  it("counts a tempo line inside the two-spot cap", () => {
+    const long: ScoreJson = {
+      ...melodyScore,
+      sections: [
+        {
+          name: "A",
+          startBar: 1,
+          endBar: 2,
+          chords: [],
+          melodyNotes: ["C4", "D4", "E4", "F4", "G4", "A4"],
+          lyrics: null,
+        },
+      ],
+    };
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 62, name: "D4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 64, name: "E4" },
+      ],
+      long,
+      [],
+      [],
+      { takeBpm: 110, referenceBpm: 80, locale: "en" },
+    );
+    const spots = next.issues.filter(
+      (issue) =>
+        issue.type === "melody_note_missing" ||
+        issue.type === "wrong_pitch_semitone" ||
+        issue.type === "tempo_vs_target",
+    );
+    expect(spots.length).toBeLessThanOrEqual(2);
+    expect(spots.some((issue) => issue.type === "tempo_vs_target")).toBe(true);
+    expect(spots.filter((issue) => issue.type === "melody_note_missing")).toHaveLength(1);
+  });
+
+  it("drops messy melody pairings below the 0.75 bar instead of always keeping them", () => {
+    const long: ScoreJson = {
+      ...melodyScore,
+      sections: [
+        {
+          name: "A",
+          startBar: 1,
+          endBar: 2,
+          chords: [],
+          melodyNotes: ["C4", "D4", "E4", "F4", "G4", "A4"],
+          lyrics: null,
+        },
+      ],
+    };
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4" },
+        { tStart: 0.8, tEnd: 1.1, midi: 62, name: "D4" },
+        { tStart: 1.5, tEnd: 1.9, midi: 59, name: "B3" },
+        { tStart: 2.2, tEnd: 2.6, midi: 71, name: "B4" },
+        { tStart: 2.9, tEnd: 3.3, midi: 48, name: "C3" },
+        { tStart: 3.6, tEnd: 4.0, midi: 50, name: "D3" },
+      ],
+      long,
+    );
+    expect(next.pitchJudge).not.toBe("weak");
+    const bars = next.issues.filter(
+      (issue) => issue.type === "melody_note_missing" || issue.type === "wrong_pitch_semitone",
+    );
+    expect(bars).toEqual([]);
+  });
+
+  it("does not add warp-driven misses on a slower in-order lick", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0, tEnd: 0.4, midi: 60, name: "C4" },
+        { tStart: 1.2, tEnd: 1.6, midi: 64, name: "E4" },
+        { tStart: 2.4, tEnd: 2.8, midi: 67, name: "G4" },
+      ],
+      melodyScore,
+    );
+    expect(next.issues.filter((issue) => issue.type === "melody_note_missing")).toEqual([]);
+  });
+
+  it("still flags C4 and D4 missing in a wrong-note Happy Birthday window", () => {
+    const lick: ScoreJson = {
+      title: "Happy Birthday",
+      key: "C",
+      tempoBpm: 100,
+      timeSignature: "4/4",
+      barCount: 0,
+      sections: [{ name: "Melody", startBar: 1, endBar: 4, chords: [], melodyNotes: [], lyrics: null }],
+      techniqueFocus: [],
+      commonMistakes: [],
+    };
+    const tutorial = [
+      { tStart: 4.5, tEnd: 4.9, midi: 60, name: "C4" },
+      { tStart: 5.1, tEnd: 5.5, midi: 60, name: "C4" },
+      { tStart: 5.7, tEnd: 6.1, midi: 62, name: "D4" },
+      { tStart: 6.3, tEnd: 6.7, midi: 60, name: "C4" },
+      { tStart: 6.9, tEnd: 7.4, midi: 55, name: "G3" },
+      { tStart: 7.6, tEnd: 8.0, midi: 65, name: "F4" },
+    ];
+    const take = [
+      { tStart: 4.3, tEnd: 4.7, midi: 60, name: "C4" },
+      { tStart: 4.9, tEnd: 5.3, midi: 60, name: "C4" },
+      { tStart: 7.0, tEnd: 7.6, midi: 55, name: "G3" },
+      { tStart: 7.7, tEnd: 8.1, midi: 65, name: "F4" },
+    ];
+    const next = overlayPitchIssues(emptyObs, take, lick, [], tutorial);
+    const missing = next.issues.filter((issue) => issue.type === "melody_note_missing");
+    expect(next.pitchJudge).toBe("ok");
+    expect(missing.some((issue) => issue.expected?.startsWith("D4") && issue.observed === "missing")).toBe(true);
+    expect(missing.some((issue) => issue.expected?.startsWith("C4") && issue.observed === "missing")).toBe(true);
+    expect(missing.every((issue) => (issue.confidence ?? 0) >= 0.75)).toBe(true);
+  });
+
+  it("flags a skipped second G3 on the score melody path when the first G3 rings", () => {
+    const scoreHb: ScoreJson = {
+      title: "Happy Birthday",
+      key: "C",
+      tempoBpm: 100,
+      timeSignature: "4/4",
+      barCount: 2,
+      sections: [
+        {
+          name: "M",
+          startBar: 1,
+          endBar: 2,
+          chords: [],
+          melodyNotes: ["G3", "G3", "A3", "G3", "C4", "C4", "D4"],
+          lyrics: null,
+        },
+      ],
+      techniqueFocus: [],
+      commonMistakes: [],
+    };
+    const take = [
+      { tStart: 0, tEnd: 0.9, midi: 55, name: "G3" },
+      { tStart: 1, tEnd: 1.5, midi: 57, name: "A3" },
+      { tStart: 1.6, tEnd: 2, midi: 55, name: "G3" },
+      { tStart: 2.1, tEnd: 2.5, midi: 60, name: "C4" },
+      { tStart: 2.6, tEnd: 3, midi: 60, name: "C4" },
+      { tStart: 3.1, tEnd: 3.5, midi: 62, name: "D4" },
+    ];
+    const next = overlayPitchIssues(emptyObs, take, scoreHb, [], []);
+    expect(
+      next.issues.some(
+        (issue) => issue.type === "melody_note_missing" && issue.expected?.startsWith("G3") && issue.observed === "missing",
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("judgePitchTake", () => {
+  it("marks clipping as weak, not a quiet RMS or soft notes", () => {
+    expect(judgePitchTake({ usable: 8, clippingRatio: 0.05 })).toBe("weak");
+    expect(judgePitchTake({ usable: 8 })).toBe("ok");
+  });
+
+  it("keeps a soft fingerpicked take", () => {
+    const next = overlayPitchIssues(
+      emptyObs,
+      [
+        { tStart: 0.2, tEnd: 0.5, midi: 60, name: "C4", confidence: 0.3 },
+        { tStart: 0.8, tEnd: 1.1, midi: 64, name: "E4", confidence: 0.3 },
+        { tStart: 1.5, tEnd: 1.9, midi: 67, name: "G4", confidence: 0.3 },
+      ],
+      melodyScore,
+      [],
+      [],
+      { rmsMean: 0.005, locale: "en" },
+    );
+    expect(next.pitchJudge).not.toBe("weak");
+    expect(next.nextPractice).not.toMatch(/quiet room/i);
   });
 });
 

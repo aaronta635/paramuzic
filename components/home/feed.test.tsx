@@ -65,3 +65,11 @@ it("only adds a queue status column when a row needs a distinct status", () => {
   expect(screen.getByRole("columnheader", { name: "Status" })).toBeInTheDocument();
   expect(screen.getByText("Pending")).toBeInTheDocument();
 });
+
+it("passes linkPrefetch through to assignment links", () => {
+  const rows = [{ id: "a", href: "/student/work/a", title: "Exercise A", meta: "", status: "Open" }];
+  const { rerender } = render(<AssignmentList title="Pieces" empty="None" rows={rows} />);
+  expect(screen.getByRole("link", { name: /Exercise A/ })).not.toHaveAttribute("data-prefetch", "false");
+  rerender(<AssignmentList title="Pieces" empty="None" rows={rows} linkPrefetch={false} />);
+  expect(screen.getByRole("link", { name: /Exercise A/ })).toHaveAttribute("data-prefetch", "false");
+});
