@@ -5,6 +5,7 @@ import { readTeacherSession } from "@/lib/auth";
 import { getLocale, getMessages } from "@/lib/i18n";
 import { StudioTitle } from "@/components/home/feed";
 import { prisma } from "@/lib/prisma";
+import { teacherRosterStudentWhere } from "@/lib/scope";
 
 export default async function TeacherSearchPage({
   searchParams,
@@ -26,7 +27,7 @@ export default async function TeacherSearchPage({
           take: 20,
         }),
         prisma.student.findMany({
-          where: { teacherId: teacher.id, NOT: { name: "anonymised" }, name: { contains: q, mode: "insensitive" } },
+          where: { ...teacherRosterStudentWhere(teacher.id), name: { contains: q, mode: "insensitive" } },
           select: { id: true, name: true },
           orderBy: { name: "asc" },
           take: 20,

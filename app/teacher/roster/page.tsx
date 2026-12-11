@@ -4,6 +4,7 @@ import { signInPath } from "@/lib/return-path";
 import { readTeacherSession } from "@/lib/auth";
 import { getLocale, getMessages } from "@/lib/i18n";
 import { prisma } from "@/lib/prisma";
+import { teacherMayApproveStudent, teacherRosterStudentWhere } from "@/lib/scope";
 import { appOrigin } from "@/lib/origin";
 import { ensureReportToken } from "@/lib/weekly-report";
 import { StudioTitle } from "@/components/home/feed";
@@ -16,11 +17,12 @@ export default async function TeacherRosterPage() {
   const locale = await getLocale();
   const t = await getMessages(locale);
   const rows = await prisma.student.findMany({
-    where: { teacherId: teacher.id, NOT: { name: "anonymised" } },
+    where: teacherRosterStudentWhere(teacher.id),
     orderBy: { name: "asc" },
     select: {
       id: true,
       name: true,
+      teacherId: true,
       approvedAt: true,
       memberships: {
         where: { class: { teacherId: teacher.id, archived: false } },
@@ -78,13 +80,15 @@ export default async function TeacherRosterPage() {
                   <td>
                     {student.approvedAt ? (
                       <span className="font-ui text-xs text-ink-soft">{t.teacher.approved}</span>
-                    ) : (
+                    ) : teacherMayApproveStudent(student.teacherId, teacher.id) ? (
                       <form action={approveStudentForm}>
                         <input type="hidden" name="studentId" value={student.id} />
                         <button type="submit" className="btn px-3 py-1.5 text-xs">
                           {t.teacher.approve}
                         </button>
                       </form>
+                    ) : (
+                      "—"
                     )}
                   </td>
                 </tr>
