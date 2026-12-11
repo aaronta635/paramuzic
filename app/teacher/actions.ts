@@ -504,8 +504,8 @@ export async function setIssueVerdict(input: {
 
 export async function requestDraft(submissionId: string) {
   const { submission } = await reviewSubmission(submissionId);
-  const job = await enqueueDraftWhenReady(submission.id);
-  return { ok: true as const, draftQueued: Boolean(job) };
+  const { job, skip } = await enqueueDraftWhenReady(submission.id);
+  return { ok: true as const, draftQueued: Boolean(job), skipReason: skip };
 }
 
 export async function saveLetter(submissionId: string, text: string) {

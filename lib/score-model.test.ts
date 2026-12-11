@@ -17,6 +17,8 @@ import {
   letterUsesSendableFacts,
   factVerdictsComplete,
   observationsForDraft,
+  parseFactsOpenSkip,
+  timedFactVerdictsComplete,
   whyDraftNotReady,
 } from "@/lib/score-model";
 
@@ -175,6 +177,15 @@ describe("score-model parsers", () => {
         observations: done,
       }),
     ).toBeNull();
+  });
+
+  it("matches client timed marks with server draft gate rules", () => {
+    expect(timedFactVerdictsComplete([null, "true"])).toBe(false);
+    expect(timedFactVerdictsComplete(["true", "false"])).toBe(true);
+    expect(timedFactVerdictsComplete([null], "weak")).toBe(false);
+    expect(timedFactVerdictsComplete(["wrong_detection"], "weak")).toBe(true);
+    expect(parseFactsOpenSkip("facts_open 1/2")).toEqual({ open: 1, total: 2 });
+    expect(parseFactsOpenSkip("pitch_weak")).toBeNull();
   });
 
   it("does not treat an empty issue list as ready to draft", () => {

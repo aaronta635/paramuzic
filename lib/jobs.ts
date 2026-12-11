@@ -120,8 +120,13 @@ export async function enqueueAllTakesNeedingCompare() {
   return queued;
 }
 
+export type DraftEnqueueResult = {
+  job: { id: string } | null;
+  skip: string | null;
+};
+
 /** Draft only after every timed fact has Đúng/Sai. An empty chart is not ready. */
-export async function enqueueDraftWhenReady(submissionId: string) {
+export async function enqueueDraftWhenReady(submissionId: string): Promise<DraftEnqueueResult> {
   const submission = await prisma.submission.findUnique({
     where: { id: submissionId },
     select: {
@@ -135,7 +140,7 @@ export async function enqueueDraftWhenReady(submissionId: string) {
   });
   if (!submission) {
     console.log("draft enqueue", submissionId, "skip no_submission");
-    return null;
+    return { job: null, skip: "no_submission" };
   }
   const skip = whyDraftNotReady({
     kind: submission.kind,
@@ -145,7 +150,7 @@ export async function enqueueDraftWhenReady(submissionId: string) {
   });
   if (skip) {
     console.log("draft enqueue", submissionId, "skip", skip);
-    return null;
+    return { job: null, skip };
   }
   const open = await prisma.job.findFirst({
     where: { type: "draft", submissionId, status: { in: ["pending", "running"] } },
@@ -153,7 +158,7 @@ export async function enqueueDraftWhenReady(submissionId: string) {
   });
   if (open) {
     console.log("draft enqueue", submissionId, "already_open", open.id);
-    return open;
+    return { job: open, skip: null };
   }
   const markers = observationMarkers(submission.analyses[0]?.observationsJson);
   const draftAt = submission.drafts?.[0]?.createdAt ?? null;
@@ -163,11 +168,11 @@ export async function enqueueDraftWhenReady(submissionId: string) {
       draftCoversFactVerdicts(draftAt!.toISOString(), latestFactVerdictAt(markers), markers.length));
   if (covered) {
     console.log("draft enqueue", submissionId, "skip covered");
-    return null;
+    return { job: null, skip: null };
   }
   const job = await enqueueJob("draft", { submissionId }, submissionId);
   console.log("draft enqueue", submissionId, job.id);
-  return job;
+  return { job, skip: null };
 }
 
 /** Train on a long tutorial can run well past a few minutes; shorter windows re-run live jobs. */
