@@ -38,7 +38,7 @@ export default async function StudentTakesPage() {
   const practice = takes.filter((row) => row.kind === "practice").length;
 
   return (
-    <div className="space-y-6">
+    <div className="rd-history space-y-6">
       <header>
         <h1 className="font-display">{t.student.takesTitle}</h1>
         <p className="page-meta">
@@ -73,7 +73,7 @@ export default async function StudentTakesPage() {
                       ? t.student.replied
                       : t.student.waitingReply;
                 return (
-                  <tr key={row.id}>
+                  <tr key={row.id} data-replied={Boolean(reply) || undefined}>
                     <td>
                       <Link href={`/student/takes/${row.id}`} className="row-hit">
                         {row.piece.title}

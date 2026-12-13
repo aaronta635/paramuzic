@@ -81,20 +81,22 @@ export default async function CurriculumPage() {
   const pieceCount = pieceIds.length;
 
   return (
-    <div className="space-y-6">
+    <div className="rd-curriculum space-y-6">
       <StudioTitle
         title={t.teacher.curriculumTitle}
         meta={t.teacher.countPieces.replace("{n}", String(pieceCount))}
       />
 
-      <CurriculumBoard parts={parts} classes={classes} students={students} stats={stats} />
+      <div className="studio-library">
+        <CurriculumBoard parts={parts} classes={classes} students={students} stats={stats} />
 
-      {classes.length > 0 ? (
-        <div className="space-y-2">
-          <p className="eyebrow">{t.teacher.dragHint}</p>
-          <ClassDropList classes={classes} />
-        </div>
-      ) : null}
+        {classes.length > 0 ? (
+          <aside className="studio-library-classes space-y-2">
+            <p className="eyebrow">{t.teacher.dragHint}</p>
+            <ClassDropList classes={classes} />
+          </aside>
+        ) : null}
+      </div>
     </div>
   );
 }

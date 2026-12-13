@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { signInPath } from "@/lib/return-path";
 import { deleteOwnTake } from "@/app/student/actions";
@@ -57,30 +58,38 @@ export default async function StudentTakePage({ params }: { params: Promise<{ id
     copy: studentPitchCopy(t.student),
   });
 
+  const showReplyFirst = Boolean(reply) && take.kind !== "practice";
+  const recording = video ? (
+    <video src={video} controls playsInline className="rd-student-feedback-media" />
+  ) : (
+    <p className="rd-media-empty" role="status">{t.student.videoPending}</p>
+  );
+
   return (
-    <div className="student-detail space-y-6">
-      <header className="student-material student-reading">
+    <div className="student-detail" data-has-reply={showReplyFirst || undefined}>
+      <header className="rd-student-feedback-header">
+        <Link href="/student/takes" className="studio-back">← {t.student.navTakes}</Link>
+        <div className="rd-student-feedback-context">
+          <p className="page-meta">{formatWhen(take.submittedAt, locale)}</p>
+          {reply && take.kind !== "practice" ? <span className="status-chip is-quiet">{t.student.replied}</span> : null}
+        </div>
         <h1 className="font-display">{take.piece.title}</h1>
-        <p className="page-meta">{formatWhen(take.submittedAt, locale)}</p>
         {take.studentNote ? <p className="mt-3 whitespace-pre-wrap leading-relaxed">{take.studentNote}</p> : null}
       </header>
-      {video ? (
-        <video src={video} controls playsInline className="w-full max-w-3xl rounded-xl bg-black" />
-      ) : (
-        <p className="text-sm text-ink-soft">{t.student.videoPending}</p>
-      )}
+      {!showReplyFirst ? recording : null}
       {take.kind === "practice" ? (
         <PracticeTakePitch clip={pitch} />
       ) : (
-        <section className="studio-panel student-reading space-y-3 pb-4">
-          <div className="flex flex-wrap items-center gap-2">
+        <section className="studio-panel rd-student-reply space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>{reply ? t.student.replied : t.student.waitingReply}</h2>
           </div>
           {reply && take.piece.demo ? <p className="page-meta">{t.student.letterFromPara}</p> : null}
           {reply ? <p className="whitespace-pre-wrap leading-relaxed">{reply.text}</p> : null}
         </section>
       )}
-      <div className="student-destructive-zone">
+      {showReplyFirst ? recording : null}
+      <div className="rd-student-feedback-actions">
         <DeleteTakeButton
           icon={<ParaIcon name="trash" />}
           submissionId={take.id}
