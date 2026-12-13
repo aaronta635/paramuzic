@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import {
   approveStudent,
   markOpened,
+  peekDraft,
   requestDraft,
   saveLetter,
   sendReply,
@@ -18,7 +19,13 @@ import { TakeAnalyzeStatus } from "@/components/teacher/take-analyze-status";
 import { type AnalyzeJobView } from "@/lib/analyze-status";
 import { NUDGE_MESSAGE } from "@/lib/deep-links";
 import { requiredText } from "@/lib/forms";
-import { formatClock, type FactVerdict, type ObservationMarker } from "@/lib/score-model";
+import {
+  formatClock,
+  parseFactsOpenSkip,
+  timedFactVerdictsComplete,
+  type FactVerdict,
+  type ObservationMarker,
+} from "@/lib/score-model";
 import { API_WAIT_MS, GEMINI_DRAFT_WAIT_MS } from "@/lib/constants";
 import { fetchWithServiceWait } from "@/lib/service-wait";
 import { fetchTakeVideo, readTakeVideo } from "@/lib/take-video-link";
@@ -99,13 +106,66 @@ export function QueueClient({
   }
   const videoUrl = videoState.mediaId === mediaId ? videoState.url : knownUrl;
 
-  const factsReady =
-    !item ||
-    item.markers.length === 0 ||
-    item.markers.every((marker) => {
-      const verdict = verdicts[marker.index] ?? marker.verdict;
-      return verdict != null;
-    });
+  const factsReady = useMemo(() => {
+    if (!item || item.markers.length === 0) return true;
+    const verdictList = item.markers.map((marker) => verdicts[marker.index] ?? marker.verdict);
+    return timedFactVerdictsComplete(verdictList, item.pitchJudge);
+  }, [item, verdicts]);
+
+  const formatDraftSkipReason = useCallback(
+    (skipReason: string) => {
+      const open = parseFactsOpenSkip(skipReason);
+      if (open) {
+        return t("factDraftSkipOpen", { open: open.open, total: open.total });
+      }
+      switch (skipReason) {
+        case "pitch_weak":
+          return t("factDraftSkipPitchWeak");
+        case "facts_empty":
+          return t("factDraftSkipEmpty");
+        case "student_unapproved":
+          return t("factDraftSkipUnapproved");
+        case "no_compare":
+          return t("factDraftSkipNoCompare");
+        case "practice":
+          return t("factDraftSkipPractice");
+        case "no_submission":
+          return t("factDraftSkipGeneric");
+        default:
+          if (skipReason.startsWith("status_")) return t("factDraftSkipStatus");
+          return t("factDraftSkipGeneric");
+      }
+    },
+    [t],
+  );
+
+  const startDraftLetter = useCallback(async () => {
+    if (!item?.submissionId || item.kind !== "unanswered") return;
+    draftSince.current = item.draftAt ?? null;
+    letterDirty.current = false;
+    setDraftTimedOut(false);
+    setActionError(null);
+    setDrafting(true);
+    try {
+      await verdictQueue.current;
+      const result = await requestDraft(item.submissionId);
+      if (!result.draftQueued) {
+        setDrafting(false);
+        if (result.skipReason) {
+          setActionError(formatDraftSkipReason(result.skipReason));
+          return;
+        }
+        const latest = await peekDraft(item.submissionId);
+        if (latest.text) {
+          setLetter(latest.text);
+          setMarksChanged(false);
+        }
+      }
+    } catch {
+      setDrafting(false);
+      setActionError(t("factDraftSkipGeneric"));
+    }
+  }, [formatDraftSkipReason, item, t]);
 
   const submitReply = useCallback(async (submissionId: string, text: string, moment: number | null) => {
     if (!requiredText(text)) {
@@ -354,9 +414,14 @@ export function QueueClient({
                       try {
                         const result = await setIssueVerdict({ submissionId, issueIndex, verdict });
                         if (verdictItem.current !== itemId || verdictTicket.current[issueIndex] !== mine) return;
+                        if (result && "error" in result) {
+                          setActionError(t("factMarkSaveFailed"));
+                          return;
+                        }
                         if (result && "ok" in result && result.ok) setMarksChanged(true);
                       } catch {
                         if (verdictItem.current !== itemId || verdictTicket.current[issueIndex] !== mine) return;
+                        setActionError(t("factMarkSaveFailed"));
                       }
                     });
                   }
@@ -448,12 +513,8 @@ export function QueueClient({
                   className="btn mt-3"
                   disabled={!canStartDraft || pending}
                   onClick={() => {
-                    if (!item.submissionId || !canStartDraft) return;
-                    draftSince.current = item.draftAt ?? null;
-                    letterDirty.current = false;
-                    setDraftTimedOut(false);
-                    setDrafting(true);
-                    void requestDraft(item.submissionId).catch(() => setDrafting(false));
+                    if (!item.submissionId || !canStartDraft || pending) return;
+                    void startDraftLetter();
                   }}
                 >
                   {t("draftLetter")}

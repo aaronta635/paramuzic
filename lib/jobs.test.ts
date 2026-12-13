@@ -147,7 +147,7 @@ describe("enqueueDraftWhenReady", () => {
     job.findFirst.mockResolvedValueOnce(null);
     job.create.mockResolvedValueOnce({ id: "draft-1", status: "pending" });
 
-    await expect(enqueueDraftWhenReady("sub-1")).resolves.toMatchObject({ id: "draft-1" });
+    await expect(enqueueDraftWhenReady("sub-1")).resolves.toMatchObject({ job: { id: "draft-1" }, skip: null });
     expect(job.create).toHaveBeenCalledWith({
       data: { type: "draft", payload: { submissionId: "sub-1" }, submissionId: "sub-1" },
     });
@@ -163,7 +163,10 @@ describe("enqueueDraftWhenReady", () => {
       analyses: [{ observationsJson: readyFacts }],
     });
 
-    await expect(enqueueDraftWhenReady("sub-1")).resolves.toBeNull();
+    await expect(enqueueDraftWhenReady("sub-1")).resolves.toEqual({
+      job: null,
+      skip: "student_unapproved",
+    });
     expect(job.create).not.toHaveBeenCalled();
   });
 
@@ -195,7 +198,34 @@ describe("enqueueDraftWhenReady", () => {
     });
     job.findFirst.mockResolvedValueOnce(null);
 
-    await expect(enqueueDraftWhenReady("sub-1")).resolves.toBeNull();
+    await expect(enqueueDraftWhenReady("sub-1")).resolves.toEqual({ job: null, skip: null });
+    expect(job.create).not.toHaveBeenCalled();
+  });
+
+  it("returns an open-facts skip reason instead of queuing", async () => {
+    submission.findUnique.mockResolvedValueOnce({
+      id: "sub-1",
+      status: "new",
+      kind: "take",
+      piece: { demo: true },
+      student: { approvedAt: new Date() },
+      analyses: [
+        {
+          observationsJson: {
+            confidence: 0.8,
+            issues: [
+              { tStart: 1, verdict: "true", type: "pitch", expected: "G", observed: "G" },
+              { tStart: 2, verdict: null, type: "pitch", expected: "A", observed: "B" },
+            ],
+          },
+        },
+      ],
+    });
+
+    await expect(enqueueDraftWhenReady("sub-1")).resolves.toEqual({
+      job: null,
+      skip: "facts_open 1/2",
+    });
     expect(job.create).not.toHaveBeenCalled();
   });
 });

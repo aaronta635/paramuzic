@@ -75,7 +75,7 @@ describe("QueueClient", () => {
     saveLetter.mockReset();
     revertReply.mockReset();
     peekDraft.mockResolvedValue({ text: null, createdAt: null });
-    requestDraft.mockResolvedValue({ ok: true, draftQueued: false });
+    requestDraft.mockResolvedValue({ ok: true, draftQueued: false, skipReason: null });
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({ ok: false, json: async () => ({ text: null }) })),
@@ -184,8 +184,85 @@ describe("QueueClient", () => {
     expect(screen.queryByRole("button", { name: "Write it yourself" })).not.toBeInTheDocument();
   });
 
+  it("waits for a pending mark save before requesting the letter", async () => {
+    const user = userEvent.setup();
+    let finishMark: ((value: { ok: true }) => void) | undefined;
+    setIssueVerdict.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishMark = resolve;
+        }),
+    );
+    requestDraft.mockResolvedValue({ ok: true, draftQueued: true, skipReason: null });
+
+    renderWithIntl(
+      <QueueClient
+        tab="unanswered"
+        labels={labels}
+        counts={{ unanswered: 1, pending: 0, answered: 0, practice: 0 }}
+        items={[
+          {
+            ...item,
+            markers: [
+              {
+                index: 0,
+                tStart: 1,
+                type: "pitch",
+                label: "pitch",
+                expected: "G",
+                observed: "G",
+                verdict: null,
+                verdictAt: null,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "True" }));
+    await user.click(screen.getByRole("button", { name: "Write the letter" }));
+    expect(requestDraft).not.toHaveBeenCalled();
+    finishMark?.({ ok: true });
+    await vi.waitFor(() => expect(requestDraft).toHaveBeenCalledOnce());
+  });
+
+  it("shows a clear message when the server refuses to draft", async () => {
+    const user = userEvent.setup();
+    requestDraft.mockResolvedValue({ ok: true, draftQueued: false, skipReason: "facts_open 1/2" });
+    renderWithIntl(
+      <QueueClient
+        tab="unanswered"
+        labels={labels}
+        counts={{ unanswered: 1, pending: 0, answered: 0, practice: 0 }}
+        items={[
+          {
+            ...item,
+            markers: [
+              {
+                index: 0,
+                tStart: 1,
+                type: "pitch",
+                label: "pitch",
+                expected: "G",
+                observed: "G",
+                verdict: "true",
+                verdictAt: "2026-10-30T00:00:00.000Z",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Write the letter" }));
+    expect(await screen.findByText(/1 of 2 still need a mark/i)).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
   it("writes a letter only after the button is pressed", async () => {
     const user = userEvent.setup();
+    requestDraft.mockResolvedValue({ ok: true, draftQueued: true, skipReason: null });
     renderWithIntl(
       <QueueClient
         tab="unanswered"
