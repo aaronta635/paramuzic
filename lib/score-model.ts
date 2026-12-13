@@ -480,14 +480,33 @@ export function applyIssueVerdict(
   };
 }
 
+/** Every timed bar shown to the tutor is marked. Weak pitch still needs at least one mark. */
+export function timedFactVerdictsComplete(
+  verdicts: (FactVerdict | undefined)[],
+  pitchJudge?: CompareObservations["pitchJudge"],
+): boolean {
+  if (verdicts.length === 0) return false;
+  if (pitchJudge === "weak" && !verdicts.some((verdict) => verdictMarked(verdict))) {
+    return false;
+  }
+  return verdicts.every((verdict) => verdictMarked(verdict));
+}
+
 /** Timed fact bars the tutor sees. An empty list is not ready. Untimed issues are not gated. */
 export function factVerdictsComplete(observations: CompareObservations): boolean {
   const timed = observations.issues.filter((issue) => issue.tStart != null);
-  if (timed.length === 0) return false;
-  if (observations.pitchJudge === "weak" && !timed.some((issue) => verdictMarked(issue.verdict))) {
-    return false;
-  }
-  return timed.every((issue) => verdictMarked(issue.verdict));
+  return timedFactVerdictsComplete(
+    timed.map((issue) => issue.verdict),
+    observations.pitchJudge,
+  );
+}
+
+const FACTS_OPEN_SKIP = /^facts_open (\d+)\/(\d+)$/;
+
+export function parseFactsOpenSkip(reason: string): { open: number; total: number } | null {
+  const match = FACTS_OPEN_SKIP.exec(reason.trim());
+  if (!match) return null;
+  return { open: Number(match[1]), total: Number(match[2]) };
 }
 
 export function whyDraftNotReady(input: {

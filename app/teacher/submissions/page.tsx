@@ -95,7 +95,11 @@ export default async function SubmissionsPage({
             id: true,
             name: true,
             approvedAt: true,
-            memberships: { select: { class: { select: { id: true, name: true } } }, take: 1 },
+            memberships: {
+              where: { class: { teacherId: teacher.id, archived: false } },
+              select: { class: { select: { id: true, name: true } } },
+              take: 1,
+            },
           },
         },
         piece: {

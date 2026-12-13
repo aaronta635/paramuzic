@@ -174,32 +174,39 @@ export async function runDraft(submissionId: string) {
 
   if (gemini) {
     usedModel = geminiDraftModel();
-    const response = await generateGeminiText({
-      ai: gemini,
-      model: usedModel,
-      system,
-      userText: user,
-    });
-    text =
-      response.text ||
-      fallbackDraft(submission.student.name, submission.piece.title, submission.piece.note, locale);
-    usedModel = response.model;
-    await prisma.event.create({
-      data: {
-        actorType: "system",
-        name: "draft.cost",
-        teacherId: submission.piece.teacherId,
-        actorId: submissionId,
-        propsJson: {
-          ...response.usage,
-          costCents: geminiCostCents(response.usage),
-          latencyMs: Date.now() - started,
-          model: usedModel,
-          ragPieceReplies: retrieval.pieceReplies.length,
-          ragSimilar: retrieval.similarReplies.length,
+    try {
+      const response = await generateGeminiText({
+        ai: gemini,
+        model: usedModel,
+        system,
+        userText: user,
+      });
+      text =
+        response.text ||
+        sendableLetter(submission.student.name, submission.piece.title, observations, locale);
+      usedModel = response.model;
+      await prisma.event.create({
+        data: {
+          actorType: "system",
+          name: "draft.cost",
+          teacherId: submission.piece.teacherId,
+          actorId: submissionId,
+          propsJson: {
+            ...response.usage,
+            costCents: geminiCostCents(response.usage),
+            latencyMs: Date.now() - started,
+            model: usedModel,
+            ragPieceReplies: retrieval.pieceReplies.length,
+            ragSimilar: retrieval.similarReplies.length,
+          },
         },
-      },
-    });
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "unknown";
+      console.error("draft gemini failed", submissionId, message);
+      text = sendableLetter(submission.student.name, submission.piece.title, observations, locale);
+      usedModel = `${usedModel}+fallback`;
+    }
   } else if (anthropicKey) {
     usedModel = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-20250514";
     const anthropic = new Anthropic({ apiKey: anthropicKey });
