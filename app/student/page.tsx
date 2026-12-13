@@ -13,7 +13,6 @@ import { formatWhen } from "@/lib/when";
 import { prisma } from "@/lib/prisma";
 import { JoinClassForm } from "@/components/student/join-class-form";
 import { AddPanel } from "@/components/disclosure";
-import { ActiveClass } from "@/components/studio-shell";
 import {
   AssignmentList,
   LessonCard,
@@ -88,8 +87,9 @@ export default async function StudentHomePage() {
 
   const pieces = assigned.filter((row) => row.piece);
   const sentPieceIds = new Set(sentPieces.map((row) => row.pieceId));
-  const nextPiece =
-    pieces.find((row) => row.piece && !sentPieceIds.has(row.piece.id))?.piece ?? pieces.find((row) => row.piece)?.piece;
+  const nextAssignment = pieces.find((row) => row.piece && !sentPieceIds.has(row.piece.id)) ?? pieces[0];
+  const nextPiece = nextAssignment?.piece;
+  const otherAssignments = pieces.filter((row) => row.id !== nextAssignment?.id);
   const submitHref = nextPiece
     ? `/student/work/${nextPiece.code}`
     : demoPieces[0]
@@ -102,11 +102,10 @@ export default async function StudentHomePage() {
   const hello = t.student.homeHello.replace("{name}", student.name);
 
   return (
-    <div className="space-y-6">
-      {focus ? <ActiveClass name={focus.name} /> : null}
+    <div className="rd-dashboard space-y-6">
       <StudioTitle
-        title={focus ? focus.name : hello}
-        meta={focus ? hello : undefined}
+        title={t.student.navHome}
+        meta={hello}
         action={
           (classes.length > 0 || demoPieces.length > 0) && !nextPiece ? (
             <Link href={submitHref} className="btn submit-jump" prefetch={false}>
@@ -115,32 +114,19 @@ export default async function StudentHomePage() {
           ) : undefined
         }
       />
-      {classes.length > 1 ? (
+      {classes.length > 0 ? (
         <nav className="class-switch" aria-label={t.student.navClasses}>
           {classes.map((row) => (
             <Link
               key={row.class.id}
               href={`/student/classes/${row.class.id}`}
-              aria-current={focus && row.class.id === focus.id ? "page" : undefined}
+              data-focus-class={row.class.id === focus?.id || undefined}
             >
               {row.class.name}
             </Link>
           ))}
         </nav>
       ) : null}
-
-      <AssignmentList
-        tourId="student-demo"
-        linkPrefetch={false}
-        title={t.student.demoSongs}
-        empty={t.student.demoSongsHelp}
-        rows={demoPieces.map((piece) => ({
-          href: `/student/work/${piece.code}`,
-          title: piece.title,
-          meta: "",
-          status: t.student.demoOpen,
-        }))}
-      />
 
       {classes.length === 0 ? (
         <section className="tile">
@@ -155,82 +141,20 @@ export default async function StudentHomePage() {
           </div>
         </section>
       ) : (
-        <div className="dash">
-          <div className="space-y-6">
+        <>
+          <div className="studio-student-lead">
             {nextPiece ? (
               <section className="studio-panel student-current-piece">
-                <p className="page-meta">{t.student.assignedPieces}</p>
-                <h2>{nextPiece.title}</h2>
-                <p className="text-sm">{t.student.teacherLabel}: {nextPiece.teacher.name}</p>
-                <div className="student-actions">
-                  <Link href={submitHref} className="btn" prefetch={false}>
-                    {t.student.submitVideo}
-                  </Link>
+                <div className="studio-task-copy">
+                  <p className="page-meta">{t.student.assignedPieces}</p>
+                  <h2>{nextPiece.title}</h2>
+                  <p className="text-sm">{t.student.teacherLabel}: {nextPiece.teacher.name}</p>
+                  <div className="student-actions">
+                    <Link href={submitHref} className="btn" prefetch={false}>{t.student.submitVideo}</Link>
+                  </div>
                 </div>
               </section>
             ) : null}
-
-            <AssignmentList
-              title={t.student.assignedPieces}
-              empty={t.student.noWork}
-              track
-              linkPrefetch={false}
-              historyLabel={t.student.sentBefore}
-              rows={pieces.slice(0, 5).flatMap((row) =>
-                row.piece
-                  ? [
-                      {
-                        href: `/student/work/${row.piece.code}`,
-                        title: row.piece.title,
-                        meta: [row.class?.name, row.goal].filter(Boolean).join(" · "),
-                        status: duePhrase(row.dueAt, locale, t.student.due) ?? "",
-                        progress: sentPieceIds.has(row.piece.id) ? 1 : 0,
-                        fraction: sentPieceIds.has(row.piece.id) ? "1/1" : "0/1",
-                      },
-                    ]
-                  : [],
-              )}
-            />
-
-            <ReviewTable
-              title={t.student.practiceVideos}
-              empty={t.student.noTakes}
-              columns={[t.student.thisPiece, t.student.colWhen, t.student.colStatus]}
-              rows={takes.map((row) => ({
-                href: `/student/takes/${row.id}`,
-                title: row.piece.title,
-                meta: row.kind === "practice" ? t.student.kindPractice : t.student.kindTake,
-                when: formatWhen(row.submittedAt, locale),
-                status: row.replies[0] ? t.student.replied : t.student.waitingReply,
-              }))}
-            />
-
-            <AddPanel icon={<ParaIcon name="plus" />} label={t.student.joinAnother}>
-              <JoinClassForm
-                placeholder={t.home.codePlaceholder}
-                submit={t.student.joinClass}
-                badCode={t.onboarding.badCode}
-              />
-            </AddPanel>
-          </div>
-          <aside className="space-y-3">
-            <section className="studio-panel space-y-3">
-              <h2 className="font-display text-base"><ParaIcon name="calendar" /> {t.student.nextLesson}</h2>
-              {nextLesson ? (
-                <div className="lesson-card-row">
-                  <LessonCard
-                    href={`/student/schedule?w=${weekParam(nextLesson.startsAt)}`}
-                    time={formatWhen(nextLesson.startsAt, locale)}
-                    title={nextLesson.title || nextLesson.class.name}
-                    meta={`${nextLesson.class.name} · ${nextLesson.class.teacher.name}`}
-                    status={t.student.upcoming}
-                    next
-                  />
-                </div>
-              ) : (
-                <Link href="/student/schedule" className="text-sm underline underline-offset-4">{t.student.noLessonYet}</Link>
-              )}
-            </section>
 
             <SideNote
               kicker={t.student.recentFeedback}
@@ -239,19 +163,98 @@ export default async function StudentHomePage() {
             >
               {latestReply ? <p className="line-clamp line-clamp-3">{latestReply.text}</p> : null}
             </SideNote>
-            <PracticeLog
-              title={t.studio.practiceLog}
-              caption={
-                practice.totalMinutes > 0
-                  ? t.studio.practiceMinutes.replace("{n}", String(practice.totalMinutes))
-                  : t.studio.practiceLogEmpty
-              }
-              days={weekDayLabels(locale)}
-              heights={practice.heights}
-            />
-          </aside>
-        </div>
+          </div>
+          <div className="dash studio-student-followup">
+            <div className="space-y-6">
+              {otherAssignments.length > 0 || !nextPiece ? <AssignmentList
+                linkPrefetch={false}
+                title={t.student.assignedPieces}
+                empty={t.student.noWork}
+                rows={otherAssignments.slice(0, 5).flatMap((row) =>
+                  row.piece
+                    ? [
+                        {
+                          id: row.id,
+                          href: `/student/work/${row.piece.code}`,
+                          title: row.piece.title,
+                          meta: [row.class?.name, row.goal].filter(Boolean).join(" · "),
+                          status: duePhrase(row.dueAt, locale, t.student.due) ?? "",
+                          note: sentPieceIds.has(row.piece.id) ? t.student.sentBefore : undefined,
+                        },
+                      ]
+                    : [],
+                )}
+              /> : null}
+
+              <ReviewTable
+                title={t.student.practiceVideos}
+                empty={t.student.noTakes}
+                columns={[t.student.thisPiece, t.student.colWhen, t.student.colStatus]}
+                rows={takes.map((row) => ({
+                  href: `/student/takes/${row.id}`,
+                  title: row.piece.title,
+                  meta: row.kind === "practice" ? t.student.kindPractice : t.student.kindTake,
+                  when: formatWhen(row.submittedAt, locale),
+                  status: row.replies[0] ? t.student.replied : t.student.waitingReply,
+                }))}
+              />
+
+              <AddPanel icon={<ParaIcon name="plus" />} label={t.student.joinAnother}>
+                <JoinClassForm
+                  placeholder={t.home.codePlaceholder}
+                  submit={t.student.joinClass}
+                  badCode={t.onboarding.badCode}
+                />
+              </AddPanel>
+            </div>
+            <aside className="space-y-3">
+              <section className="studio-panel space-y-3">
+                <h2 className="font-display text-base"><ParaIcon name="calendar" /> {t.student.nextLesson}</h2>
+                {nextLesson ? (
+                  <div className="lesson-card-row">
+                    <LessonCard
+                      href={`/student/schedule?w=${weekParam(nextLesson.startsAt)}`}
+                      time={formatWhen(nextLesson.startsAt, locale)}
+                      title={nextLesson.title || nextLesson.class.name}
+                      meta={`${nextLesson.class.name} · ${nextLesson.class.teacher.name}`}
+                      status={t.student.upcoming}
+                      next
+                    />
+                  </div>
+                ) : (
+                  <Link href="/student/schedule" className="text-sm underline underline-offset-4">{t.student.noLessonYet}</Link>
+                )}
+              </section>
+
+
+              <PracticeLog
+                title={t.studio.practiceLog}
+                caption={
+                  practice.totalMinutes > 0
+                    ? t.studio.practiceMinutes.replace("{n}", String(practice.totalMinutes))
+                    : t.studio.practiceLogEmpty
+                }
+                days={weekDayLabels(locale)}
+                heights={practice.heights}
+              />
+            </aside>
+          </div>
+        </>
       )}
+
+      <AssignmentList
+        tourId="student-demo"
+        linkPrefetch={false}
+        title={t.student.demoSongs}
+        empty={t.student.demoSongsHelp}
+        rows={demoPieces.map((piece) => ({
+          id: piece.id,
+          href: `/student/work/${piece.code}`,
+          title: piece.title,
+          meta: "",
+          status: t.student.demoOpen,
+        }))}
+      />
     </div>
   );
 }

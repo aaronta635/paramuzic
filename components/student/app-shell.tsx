@@ -1,6 +1,7 @@
 "use client";
 
 import { logoutAccount } from "@/app/onboarding/actions";
+import { ZaloRecoveryCard, type ZaloRecoveryLabels } from "@/components/account/zalo-recovery-card";
 import { StudioShell } from "@/components/studio-shell";
 import { useStudioMessages } from "@/components/studio/use-studio-messages";
 
@@ -9,15 +10,18 @@ export function StudentAppShell({
   avatarSrc,
   locale,
   tourSeen,
+  zaloRecovery = false,
   children,
 }: {
   studentName: string;
   avatarSrc?: string | null;
   locale: "en" | "vi";
   tourSeen: boolean;
+  zaloRecovery?: boolean;
   children: React.ReactNode;
 }) {
   const t = useStudioMessages(locale);
+  const recovery: ZaloRecoveryLabels = t.zaloRecovery;
   return (
     <StudioShell
       variant="student"
@@ -49,9 +53,10 @@ export function StudentAppShell({
       kicker={t.studio.kicker}
       items={[
         { href: "/student", icon: "home", label: t.student.navHome, exact: true },
-        { href: "/student/schedule", icon: "calendar", label: t.student.navSchedule },
-        { href: "/student/classes", icon: "class", label: t.student.navClasses },
+        { href: "/student/work", icon: "assignment", label: t.student.navWork },
         { href: "/student/takes", icon: "video", label: t.student.navTakes },
+        { href: "/student/classes", icon: "class", label: t.student.navClasses },
+        { href: "/student/schedule", icon: "calendar", label: t.student.navSchedule },
         { href: "/student/progress", icon: "progress", label: t.student.navProgress },
         { href: "/student/settings", icon: "settings", label: t.student.navSettings },
       ]}
@@ -65,6 +70,7 @@ export function StudentAppShell({
         themeOff: t.theme.off,
       }}
     >
+      <ZaloRecoveryCard role="student" showInitially={zaloRecovery} labels={recovery} />
       {children}
     </StudioShell>
   );

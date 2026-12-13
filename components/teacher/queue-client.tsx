@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   approveStudent,
   markOpened,
@@ -54,11 +54,12 @@ export type QueueItem = {
   analyzeJob?: AnalyzeJobView | null;
 };
 
-function waitLabel(ms: number) {
+function waitLabel(ms: number, locale: string) {
   const minutes = Math.max(0, Math.round(ms / 60000));
-  if (minutes < 60) return `${minutes} phút`;
-  const hours = Math.round(minutes / 60);
-  return `${hours} giờ`;
+  const isHours = minutes >= 60;
+  const unit = isHours ? "hour" : "minute";
+  const count = isHours ? Math.round(minutes / 60) : minutes;
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "short" }).format(count);
 }
 
 export function QueueClient({
@@ -75,11 +76,13 @@ export function QueueClient({
   hideTabs?: boolean;
 }) {
   const t = useTranslations("teacher");
+  const locale = useLocale();
   const [index, setIndex] = useState(0);
   const [letter, setLetter] = useState("");
   const [highlightAt, setHighlightAt] = useState<number | null>(null);
   const [fast, setFast] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [observation, setObservation] = useState<{ itemId: string; index: number } | null>(null);
   const letterRef = useRef<HTMLTextAreaElement>(null);
   const letterDirty = useRef(false);
   const draftSince = useRef<string | null>(null);
@@ -100,11 +103,7 @@ export function QueueClient({
   const item = items[index] ?? null;
   const mediaId = item?.mediaId ?? null;
   const providedUrl = item?.videoUrl ?? null;
-  const knownUrl = providedUrl ?? (mediaId ? readTakeVideo(mediaId) : null);
-  if (videoState.mediaId !== mediaId) {
-    setVideoState({ mediaId, url: knownUrl });
-  }
-  const videoUrl = videoState.mediaId === mediaId ? videoState.url : knownUrl;
+  const videoUrl = providedUrl ?? (videoState.mediaId === mediaId ? videoState.url : null);
 
   const factsReady = useMemo(() => {
     if (!item || item.markers.length === 0) return true;
@@ -206,7 +205,7 @@ export function QueueClient({
     setDrafting(false);
     setMarksChanged(false);
     if (item.submissionId && item.kind === "unanswered") {
-      void markOpened(item.submissionId);
+      void Promise.resolve(markOpened(item.submissionId)).catch(() => undefined);
     }
   }, [item?.id]);
 
@@ -266,7 +265,12 @@ export function QueueClient({
   }, [draftingLetter, item?.id]);
 
   useEffect(() => {
-    if (!mediaId || providedUrl || readTakeVideo(mediaId)) return;
+    if (!mediaId || providedUrl) return;
+    const cached = readTakeVideo(mediaId);
+    if (cached) {
+      setVideoState({ mediaId, url: cached });
+      return;
+    }
     let cancelled = false;
     void fetchTakeVideo(mediaId).then((url) => {
       if (!cancelled) setVideoState({ mediaId, url });
@@ -278,17 +282,21 @@ export function QueueClient({
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = fast ? 1.5 : 1;
-  }, [fast, item?.id]);
+  }, [fast, item?.id, videoUrl]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      const target = event.target as HTMLElement;
-      const inField = target.tagName === "TEXTAREA" || target.tagName === "INPUT";
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const inField = Boolean(target.closest("input,textarea,select,[contenteditable=true]"));
+      const inControl = Boolean(target.closest("a,button,summary,video,audio,[role=button],[role=dialog]"));
+      if (inControl || pending) return;
       if (event.code === "Space" && !inField) {
         event.preventDefault();
         const video = videoRef.current;
         if (!video) return;
-        if (video.paused) void video.play();
+        if (video.paused) void video.play().catch(() => undefined);
         else video.pause();
       }
       if (event.key === "e" && !inField && item?.kind === "unanswered") {
@@ -307,7 +315,7 @@ export function QueueClient({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [item, letter, highlightAt, submitReply]);
+  }, [item, letter, highlightAt, submitReply, pending]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, number>();
@@ -341,7 +349,7 @@ export function QueueClient({
       </div>
       )}
 
-      {tab === "unanswered" && grouped.size > 0 ? (
+      {!hideTabs && tab === "unanswered" && grouped.size > 0 ? (
         <p className="mt-3 text-xs text-ink-soft">
           {[...grouped.entries()].map(([title, n]) => `${title} (${n})`).join(" · ")}
         </p>
@@ -351,18 +359,19 @@ export function QueueClient({
         <p className="mt-10 text-ink-soft">{tab === "pending" ? t("emptyPending") : t("emptyQueue")}</p>
       ) : (
         <article className="lms-card teacher-review mt-6 p-4">
-          <div className="flex items-start justify-between gap-3">
+          <header className="rd-review-header flex items-start justify-between gap-3">
             <div>
-              <p className="font-display text-2xl">{item.studentName}</p>
+              {!hideTabs ? <p className="font-display text-2xl">{item.studentName}</p> : null}
               <p className="text-sm text-ink-soft">
-                {item.pieceTitle}
+                {!hideTabs ? item.pieceTitle : null}
                 {item.submissionKind === "overdub" ? ` · ${t("overdub")}` : item.submissionKind === "practice" ? ` · ${t("practice")}` : ""}
-                {" · "}
-                {waitLabel(item.waitingMs)} {t("waiting")}
+                {!hideTabs || item.submissionKind !== "take" ? " · " : ""}
+                {waitLabel(item.waitingMs, locale)} {t("waiting")}
               </p>
             </div>
-          </div>
+          </header>
 
+          <div className="rd-review-player">
           {item.studentNote ? (
             <div className="mt-3">
               <p className="field-label">{t("studentNote")}</p>
@@ -373,7 +382,7 @@ export function QueueClient({
           {videoUrl ? (
             <video ref={videoRef} src={videoUrl} controls playsInline className="mt-4 w-full rounded-xl bg-black" />
           ) : (
-            <p className="mt-4 text-sm text-ink-soft">{item.mediaId ? "…" : "No video"}</p>
+            <p className="rd-media-empty" role="status">{item.mediaId ? "…" : "No video"}</p>
           )}
 
           <FactBars
@@ -395,11 +404,14 @@ export function QueueClient({
                 unsure: t("factReasonUnsure"),
               },
             }}
-            onSeek={(tStart) => {
+            selectedIndex={observation?.itemId === item.id ? observation.index : undefined}
+            seekDisabled={!videoUrl}
+            onSeek={(tStart, index) => {
               const video = videoRef.current;
               if (!video) return;
               video.currentTime = tStart;
-              void video.play();
+              setObservation({ itemId: item.id, index });
+              void video.play().catch(() => undefined);
             }}
             onVerdict={
               item.submissionId
@@ -445,6 +457,7 @@ export function QueueClient({
             ) : null}
           </div>
           {item.nudgeUrl ? <p className="mt-2 text-xs text-ink-soft">{NUDGE_MESSAGE}</p> : null}
+          </div>
 
           {item.kind === "pending" ? (
             <button
@@ -495,8 +508,8 @@ export function QueueClient({
                 <TakeAnalyzeStatus
                   job={item.analyzeJob}
                   copy={{
-                    pending: t("analyzePending"),
-                    running: t("analyzeRunning"),
+                    pending: t("analyzePending", { n: item.analyzeJob?.attempts ?? 0 }),
+                    running: t("analyzeRunning", { n: item.analyzeJob?.attempts ?? 0 }),
                     failed: t("analyzeFailed"),
                     none: t("analyzeNone"),
                     doneEmpty: t("analyzeDoneEmpty"),
@@ -547,11 +560,11 @@ export function QueueClient({
                   className="field mt-1.5 w-full"
                 />
               </label>
-              {actionError ? <p className="text-sm text-danger">{actionError}</p> : null}
-              <div className="mt-3 flex flex-wrap gap-2">
+              {actionError ? <p className="rd-error text-sm rounded-lg p-3" role="alert">{actionError}</p> : null}
+              <div className="rd-review-actions mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="rounded-full border border-ink/20 px-3 py-1 text-sm"
+                  className="btn btn-quiet"
                   disabled={pending || !letter.trim()}
                   onClick={() =>
                     start(async () => {
@@ -586,7 +599,7 @@ export function QueueClient({
           ) : null}
 
           {item.kind === "answered" && item.reply ? (
-            <p className="mt-5 leading-relaxed">{item.reply}</p>
+            <p className="rd-review-letter">{item.reply}</p>
           ) : null}
 
           <div className="desk-actions">
