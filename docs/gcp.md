@@ -11,6 +11,10 @@
 5. In Cloud Build, create a trigger on GitHub `dev` using [cloudbuild.yaml](../cloudbuild.yaml). Set substitutions `_NEXT_PUBLIC_SUPABASE_URL`, `_NEXT_PUBLIC_SUPABASE_ANON_KEY`, `_NEXT_PUBLIC_APP_URL`.
 6. First image: `gcloud builds submit --config cloudbuild.yaml --substitutions=COMMIT_SHA=$(git rev-parse --short HEAD),_NEXT_PUBLIC_APP_URL=https://YOUR_RUN_URL`.
 
+## Cloud Build trigger
+
+The worker deploys from a Cloud Build trigger on push to branch `dev` (branch regex `^dev$`). The trigger must point at GitHub repo `aaronta635/paramuzic` (it broke when the repo was renamed from `tabai`). Use the repo file [cloudbuild.yaml](../cloudbuild.yaml) as the build config, not the Cloud Run auto-generated inline config. Set substitutions `_NEXT_PUBLIC_SUPABASE_URL`, `_NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `_NEXT_PUBLIC_APP_URL`.
+
 ## Services
 
 - `para-music`: `npm run worker`, min 1, CPU always allocated, 2 vCPU / 2 GiB, `/healthz` on `$PORT`. `POST /api/jobs/run` claims waiting jobs. The studio is not deployed from this file.
