@@ -565,6 +565,7 @@
     "factCouldNotJudge": "Couldn't analyse this take.",
     "factTrue": "True",
     "factFalse": "False",
+    "factReasonPick": "Pick a reason",
     "factReasonDetection": "Detector miss",
     "factReasonAlignment": "Bad alignment",
     "factReasonPiece": "Wrong piece model",

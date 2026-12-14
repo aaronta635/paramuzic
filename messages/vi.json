@@ -565,6 +565,7 @@
     "factCouldNotJudge": "Không phân tích được bản thu này.",
     "factTrue": "Đúng",
     "factFalse": "Sai",
+    "factReasonPick": "Chọn lý do",
     "factReasonDetection": "Máy nghe sai",
     "factReasonAlignment": "Lệch chỗ",
     "factReasonPiece": "Mô hình bài sai",
