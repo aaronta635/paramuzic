@@ -22,6 +22,8 @@ import { teacherSubmission } from "@/lib/scope";
 import { deleteTeacherTake as removeTeacherTake } from "@/lib/deletion";
 import {
   applyIssueVerdict,
+  FACT_VERDICTS,
+  factVerdictsComplete,
   latestFactVerdictAt,
   observationMarkers,
   parseCompareObservations,
@@ -453,6 +455,10 @@ export async function setIssueVerdict(input: {
   issueIndex: number;
   verdict: FactVerdict;
 }) {
+  // Only a known mark may be stored. Anything else would reload as a different reason.
+  if (input.verdict !== null && !FACT_VERDICTS.includes(input.verdict)) {
+    return { error: "bad_verdict" as const };
+  }
   const review = await reviewSubmission(input.submissionId);
   const submission = review.submission;
   const analysis = submission.analyses[0];
@@ -496,9 +502,22 @@ export async function setIssueVerdict(input: {
       pitchOverlayVersion: typeof overlayVersion === "string" ? overlayVersion : null,
     },
   });
+  // The last open moment was just marked: start the letter now, so it is ready when the tutor
+  // reaches "Write the letter". It is only ever a draft the tutor reads first (see enqueueDraftWhenReady).
+  let draftQueued = false;
+  if (input.verdict !== null && factVerdictsComplete(next)) {
+    try {
+      const { job } = await enqueueDraftWhenReady(submission.id, { early: true });
+      draftQueued = Boolean(job);
+    } catch (error) {
+      // A failed early start must never lose the mark that was just saved. The button still works.
+      console.error("early draft enqueue failed", submission.id, error instanceof Error ? error.message : error);
+    }
+  }
   return {
     ok: true as const,
     latestVerdictAt: latestFactVerdictAt(observationMarkers(next)),
+    draftQueued,
   };
 }
 

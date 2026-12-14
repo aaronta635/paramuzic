@@ -125,54 +125,94 @@ export type DraftEnqueueResult = {
   skip: string | null;
 };
 
-/** Draft only after every timed fact has Đúng/Sai. An empty chart is not ready. */
-export async function enqueueDraftWhenReady(submissionId: string): Promise<DraftEnqueueResult> {
-  const submission = await prisma.submission.findUnique({
-    where: { id: submissionId },
-    select: {
-      status: true,
-      kind: true,
-      piece: { select: { demo: true } },
-      student: { select: { approvedAt: true } },
-      analyses: { orderBy: { createdAt: "desc" }, take: 1, select: { observationsJson: true } },
-      drafts: { orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } },
-    },
+export type DraftEnqueueOptions = {
+  /**
+   * The tutor has not asked for the letter yet; we are starting it as soon as the last moment is marked.
+   * An early letter is only ever a draft for the tutor to read. It is never sent to a parent or student,
+   * it never overwrites a letter that already exists, and it is not started for AI-direct pieces.
+   */
+  early?: boolean;
+};
+
+/**
+ * Draft only after every timed fact has Đúng/Sai. An empty chart is not ready.
+ * Safe to call twice at once: the check and the insert run under one lock per take, so only one draft job exists.
+ */
+export async function enqueueDraftWhenReady(
+  submissionId: string,
+  options: DraftEnqueueOptions = {},
+): Promise<DraftEnqueueResult> {
+  const early = options.early === true;
+  const result = await prisma.$transaction(async (tx): Promise<DraftEnqueueResult & { created: boolean }> => {
+    // $executeRaw, not $queryRaw: the lock call returns void, which Prisma cannot read back as a row.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${submissionId}`}))`;
+    const submission = await tx.submission.findUnique({
+      where: { id: submissionId },
+      select: {
+        status: true,
+        kind: true,
+        piece: { select: { demo: true, aiDirectUnlockedAt: true } },
+        student: { select: { approvedAt: true } },
+        analyses: { orderBy: { createdAt: "desc" }, take: 1, select: { observationsJson: true } },
+        drafts: { orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } },
+      },
+    });
+    if (!submission) {
+      console.log("draft enqueue", submissionId, "skip no_submission");
+      return { job: null, skip: "no_submission", created: false };
+    }
+    const skip = whyDraftNotReady({
+      kind: submission.kind,
+      status: submission.status,
+      approved: analyzeAllowed(submission.piece.demo, submission.student.approvedAt),
+      observations: submission.analyses[0]?.observationsJson,
+    });
+    if (skip) {
+      console.log("draft enqueue", submissionId, "skip", skip);
+      return { job: null, skip, created: false };
+    }
+    const open = await tx.job.findFirst({
+      where: { type: "draft", submissionId, status: { in: ["pending", "running"] } },
+      select: { id: true },
+    });
+    if (open) {
+      console.log("draft enqueue", submissionId, "already_open", open.id);
+      return { job: open, skip: null, created: false };
+    }
+    if (early) {
+      // An AI-direct piece sends its letters on its own. Never start one before the tutor asks.
+      if (submission.piece.aiDirectUnlockedAt) {
+        console.log("draft enqueue", submissionId, "skip early_direct_piece");
+        return { job: null, skip: "early_direct_piece", created: false };
+      }
+      // A letter already exists (written by the AI or by the tutor). The button decides about a rewrite.
+      if (submission.drafts?.[0]) {
+        console.log("draft enqueue", submissionId, "skip early_has_draft");
+        return { job: null, skip: "early_has_draft", created: false };
+      }
+    }
+    const markers = observationMarkers(submission.analyses[0]?.observationsJson);
+    const draftAt = submission.drafts?.[0]?.createdAt ?? null;
+    const covered =
+      Boolean(draftAt) &&
+      (markers.length === 0 ||
+        draftCoversFactVerdicts(draftAt!.toISOString(), latestFactVerdictAt(markers), markers.length));
+    if (covered) {
+      console.log("draft enqueue", submissionId, "skip covered");
+      return { job: null, skip: null, created: false };
+    }
+    const job = await tx.job.create({
+      data: {
+        type: "draft",
+        payload: early ? { submissionId, early: true } : { submissionId },
+        submissionId,
+      },
+    });
+    console.log("draft enqueue", submissionId, job.id, early ? "early" : "");
+    return { job, skip: null, created: true };
   });
-  if (!submission) {
-    console.log("draft enqueue", submissionId, "skip no_submission");
-    return { job: null, skip: "no_submission" };
-  }
-  const skip = whyDraftNotReady({
-    kind: submission.kind,
-    status: submission.status,
-    approved: analyzeAllowed(submission.piece.demo, submission.student.approvedAt),
-    observations: submission.analyses[0]?.observationsJson,
-  });
-  if (skip) {
-    console.log("draft enqueue", submissionId, "skip", skip);
-    return { job: null, skip };
-  }
-  const open = await prisma.job.findFirst({
-    where: { type: "draft", submissionId, status: { in: ["pending", "running"] } },
-    select: { id: true },
-  });
-  if (open) {
-    console.log("draft enqueue", submissionId, "already_open", open.id);
-    return { job: open, skip: null };
-  }
-  const markers = observationMarkers(submission.analyses[0]?.observationsJson);
-  const draftAt = submission.drafts?.[0]?.createdAt ?? null;
-  const covered =
-    Boolean(draftAt) &&
-    (markers.length === 0 ||
-      draftCoversFactVerdicts(draftAt!.toISOString(), latestFactVerdictAt(markers), markers.length));
-  if (covered) {
-    console.log("draft enqueue", submissionId, "skip covered");
-    return { job: null, skip: null };
-  }
-  const job = await enqueueJob("draft", { submissionId }, submissionId);
-  console.log("draft enqueue", submissionId, job.id);
-  return { job, skip: null };
+  if (result.created) wakeCloudWorker();
+  return { job: result.job, skip: result.skip };
 }
 
 /** Train on a long tutorial can run well past a few minutes; shorter windows re-run live jobs. */

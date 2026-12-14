@@ -26,7 +26,7 @@ import {
   type FactVerdict,
   type ObservationMarker,
 } from "@/lib/score-model";
-import { API_WAIT_MS, GEMINI_DRAFT_WAIT_MS } from "@/lib/constants";
+import { API_WAIT_MS, DRAFT_POLL_CAP_MS, DRAFT_POLL_MS, GEMINI_DRAFT_WAIT_MS } from "@/lib/constants";
 import { fetchWithServiceWait } from "@/lib/service-wait";
 import { fetchTakeVideo, readTakeVideo } from "@/lib/take-video-link";
 
@@ -86,6 +86,8 @@ export function QueueClient({
   const letterRef = useRef<HTMLTextAreaElement>(null);
   const letterDirty = useRef(false);
   const draftSince = useRef<string | null>(null);
+  /** Newest letter time the page has already shown, so an old letter is never mistaken for a new one. */
+  const newestDraftAt = useRef<string | null>(null);
   const verdictQueue = useRef(Promise.resolve());
   const verdictTicket = useRef<Record<number, number>>({});
   const verdictItem = useRef<string | null>(null);
@@ -100,6 +102,9 @@ export function QueueClient({
   const [drafting, setDrafting] = useState(false);
   const [marksChanged, setMarksChanged] = useState(false);
 
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const item = items[index] ?? null;
   const mediaId = item?.mediaId ?? null;
   const providedUrl = item?.videoUrl ?? null;
@@ -107,7 +112,9 @@ export function QueueClient({
 
   const factsReady = useMemo(() => {
     if (!item || item.markers.length === 0) return true;
-    const verdictList = item.markers.map((marker) => verdicts[marker.index] ?? marker.verdict);
+    const verdictList = item.markers.map((marker) =>
+      marker.index in verdicts ? verdicts[marker.index] : marker.verdict,
+    );
     return timedFactVerdictsComplete(verdictList, item.pitchJudge);
   }, [item, verdicts]);
 
@@ -140,7 +147,7 @@ export function QueueClient({
 
   const startDraftLetter = useCallback(async () => {
     if (!item?.submissionId || item.kind !== "unanswered") return;
-    draftSince.current = item.draftAt ?? null;
+    draftSince.current = newestDraftAt.current ?? item.draftAt ?? null;
     letterDirty.current = false;
     setDraftTimedOut(false);
     setActionError(null);
@@ -199,6 +206,7 @@ export function QueueClient({
     setVerdicts(next);
     letterDirty.current = false;
     draftSince.current = null;
+    newestDraftAt.current = item.draftAt ?? null;
     setLetter(item.draft ?? "");
     setHighlightAt(null);
     setActionError(null);
@@ -213,8 +221,20 @@ export function QueueClient({
     if (!drafting || !item?.submissionId || item.kind !== "unanswered") return;
     let cancelled = false;
     let timer = 0;
+    let busy = false;
+    const startedAt = Date.now();
     const tick = async () => {
-      if (cancelled || letterDirty.current) return;
+      if (cancelled || busy) return;
+      if (Date.now() - startedAt > DRAFT_POLL_CAP_MS) {
+        // Stop asking. The button is back, so the tutor can try again or write it themselves.
+        cancelled = true;
+        window.clearInterval(timer);
+        setDrafting(false);
+        setActionError(tRef.current("factDraftTimeout"));
+        return;
+      }
+      if (letterDirty.current) return;
+      busy = true;
       try {
         const res = await fetchWithServiceWait(
           `/api/teacher/draft?submissionId=${encodeURIComponent(item.submissionId!)}`,
@@ -227,15 +247,18 @@ export function QueueClient({
         if (cancelled || letterDirty.current || !latest.text) return;
         if (since && latest.createdAt && latest.createdAt <= since) return;
         window.clearInterval(timer);
+        newestDraftAt.current = latest.createdAt ?? newestDraftAt.current;
         setLetter(latest.text);
         setDrafting(false);
         setMarksChanged(false);
       } catch {
         // The letter stays until the next check.
+      } finally {
+        busy = false;
       }
     };
     void tick();
-    timer = window.setInterval(() => void tick(), 4000);
+    timer = window.setInterval(() => void tick(), DRAFT_POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -395,6 +418,7 @@ export function QueueClient({
               help: t("factBarsHelp"),
               trueLabel: t("factTrue"),
               falseLabel: t("factFalse"),
+              reasonPlaceholder: t("factReasonPick"),
               positives: t("factPositives"),
               reasons: {
                 wrong_detection: t("factReasonDetection"),
@@ -430,7 +454,16 @@ export function QueueClient({
                           setActionError(t("factMarkSaveFailed"));
                           return;
                         }
-                        if (result && "ok" in result && result.ok) setMarksChanged(true);
+                        if (result && "ok" in result && result.ok) {
+                          setMarksChanged(true);
+                          // The last moment was marked and the letter is already being written: wait for it here.
+                          if (result.draftQueued && !letterDirty.current) {
+                            draftSince.current = newestDraftAt.current ?? item.draftAt ?? null;
+                            setDraftTimedOut(false);
+                            setActionError(null);
+                            setDrafting(true);
+                          }
+                        }
                       } catch {
                         if (verdictItem.current !== itemId || verdictTicket.current[issueIndex] !== mine) return;
                         setActionError(t("factMarkSaveFailed"));

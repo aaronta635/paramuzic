@@ -10,7 +10,14 @@ const job = vi.hoisted(() => ({
 
 const getReadyPieceModel = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/prisma", () => ({ prisma: { submission, job } }));
+const queryRaw = vi.hoisted(() => vi.fn());
+const wakeCloudWorker = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/cloud-worker", () => ({ wakeCloudWorker }));
+vi.mock("@/lib/prisma", () => {
+  const tx = { submission, job, $executeRaw: queryRaw };
+  return { prisma: { submission, job, $executeRaw: queryRaw, $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } };
+});
 vi.mock("@/lib/catalog", () => ({ getReadyPieceModel }));
 
 import {
@@ -30,6 +37,8 @@ beforeEach(() => {
   job.findFirst.mockReset();
   job.findMany.mockReset();
   job.create.mockReset();
+  queryRaw.mockReset();
+  wakeCloudWorker.mockReset();
 });
 
 describe("reclaimStaleJobs", () => {
@@ -150,6 +159,147 @@ describe("enqueueDraftWhenReady", () => {
     await expect(enqueueDraftWhenReady("sub-1")).resolves.toMatchObject({ job: { id: "draft-1" }, skip: null });
     expect(job.create).toHaveBeenCalledWith({
       data: { type: "draft", payload: { submissionId: "sub-1" }, submissionId: "sub-1" },
+    });
+  });
+
+  const takeWith = (over: Record<string, unknown> = {}) => ({
+    id: "sub-1",
+    status: "new",
+    kind: "take",
+    piece: { demo: false, aiDirectUnlockedAt: null },
+    student: { approvedAt: new Date("2026-10-01T00:00:00.000Z") },
+    analyses: [{ observationsJson: readyFacts }],
+    drafts: [],
+    ...over,
+  });
+
+  describe("early start (the last moment was just marked)", () => {
+    it("queues a draft marked early and wakes the worker", async () => {
+      submission.findUnique.mockResolvedValueOnce(takeWith());
+      job.findFirst.mockResolvedValueOnce(null);
+      job.create.mockResolvedValueOnce({ id: "draft-1", status: "pending" });
+
+      await expect(enqueueDraftWhenReady("sub-1", { early: true })).resolves.toEqual({
+        job: { id: "draft-1", status: "pending" },
+        skip: null,
+      });
+      expect(job.create).toHaveBeenCalledWith({
+        data: { type: "draft", payload: { submissionId: "sub-1", early: true }, submissionId: "sub-1" },
+      });
+      expect(wakeCloudWorker).toHaveBeenCalledOnce();
+      expect(queryRaw).toHaveBeenCalledOnce();
+    });
+
+    it("never queues early on a piece that sends its letters on its own", async () => {
+      submission.findUnique.mockResolvedValueOnce(
+        takeWith({ piece: { demo: false, aiDirectUnlockedAt: new Date("2026-10-01T00:00:00.000Z") } }),
+      );
+      job.findFirst.mockResolvedValueOnce(null);
+
+      await expect(enqueueDraftWhenReady("sub-1", { early: true })).resolves.toEqual({
+        job: null,
+        skip: "early_direct_piece",
+      });
+      expect(job.create).not.toHaveBeenCalled();
+    });
+
+    it("still writes on request for a piece that sends on its own (existing behaviour)", async () => {
+      submission.findUnique.mockResolvedValueOnce(
+        takeWith({ piece: { demo: false, aiDirectUnlockedAt: new Date("2026-10-01T00:00:00.000Z") } }),
+      );
+      job.findFirst.mockResolvedValueOnce(null);
+      job.create.mockResolvedValueOnce({ id: "draft-2" });
+
+      await enqueueDraftWhenReady("sub-1");
+      expect(job.create).toHaveBeenCalledWith({
+        data: { type: "draft", payload: { submissionId: "sub-1" }, submissionId: "sub-1" },
+      });
+    });
+
+    it("does not start a second letter when one already exists, including the tutor's own", async () => {
+      submission.findUnique.mockResolvedValueOnce(
+        takeWith({ status: "drafted", drafts: [{ createdAt: new Date("2026-10-31T00:00:00.000Z") }] }),
+      );
+      job.findFirst.mockResolvedValueOnce(null);
+
+      await expect(enqueueDraftWhenReady("sub-1", { early: true })).resolves.toEqual({
+        job: null,
+        skip: "early_has_draft",
+      });
+      expect(job.create).not.toHaveBeenCalled();
+      expect(wakeCloudWorker).not.toHaveBeenCalled();
+    });
+
+    it("reuses the letter job that is already waiting or running", async () => {
+      submission.findUnique.mockResolvedValueOnce(takeWith());
+      job.findFirst.mockResolvedValueOnce({ id: "draft-open" });
+
+      await expect(enqueueDraftWhenReady("sub-1", { early: true })).resolves.toEqual({
+        job: { id: "draft-open" },
+        skip: null,
+      });
+      expect(job.create).not.toHaveBeenCalled();
+      expect(wakeCloudWorker).not.toHaveBeenCalled();
+    });
+
+    it("waits while a moment is still open", async () => {
+      submission.findUnique.mockResolvedValueOnce(
+        takeWith({
+          analyses: [
+            {
+              observationsJson: {
+                confidence: 0.8,
+                issues: [
+                  { tStart: 1, verdict: "true", type: "pitch", expected: "G", observed: "G" },
+                  { tStart: 2, verdict: null, type: "pitch", expected: "A", observed: "B" },
+                ],
+              },
+            },
+          ],
+        }),
+      );
+
+      await expect(enqueueDraftWhenReady("sub-1", { early: true })).resolves.toEqual({
+        job: null,
+        skip: "facts_open 1/2",
+      });
+      expect(job.create).not.toHaveBeenCalled();
+    });
+
+    it("clicking Write the letter after the early letter finished adds nothing", async () => {
+      submission.findUnique.mockResolvedValueOnce(
+        takeWith({
+          status: "drafted",
+          analyses: [
+            {
+              observationsJson: {
+                confidence: 0.8,
+                issues: [{ tStart: 1, verdict: "true", verdictAt: "2026-10-31T00:00:00.000Z", type: "pitch", expected: "G", observed: "G" }],
+              },
+            },
+          ],
+          drafts: [{ createdAt: new Date("2026-10-31T00:00:20.000Z") }],
+        }),
+      );
+      job.findFirst.mockResolvedValueOnce(null);
+
+      await expect(enqueueDraftWhenReady("sub-1")).resolves.toEqual({ job: null, skip: null });
+      expect(job.create).not.toHaveBeenCalled();
+    });
+
+    it("two calls at once make one job: the second sees the first one's job", async () => {
+      // The lock makes the second call wait, so by the time it reads, the first job is there.
+      submission.findUnique.mockResolvedValue(takeWith());
+      job.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "draft-1" });
+      job.create.mockResolvedValue({ id: "draft-1" });
+
+      const first = await enqueueDraftWhenReady("sub-1", { early: true });
+      const second = await enqueueDraftWhenReady("sub-1");
+
+      expect(first.job?.id).toBe("draft-1");
+      expect(second.job?.id).toBe("draft-1");
+      expect(job.create).toHaveBeenCalledOnce();
+      expect(queryRaw).toHaveBeenCalledTimes(2);
     });
   });
 

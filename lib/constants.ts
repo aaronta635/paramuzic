@@ -52,8 +52,16 @@ export const GEMINI_TRAIN_WAIT_MS = 600_000;
 export const GEMINI_IMAGE_WAIT_MS = 20_000;
 /** Up to 8 fret frames. */
 export const FRET_LABEL_WAIT_MS = 8 * GEMINI_IMAGE_WAIT_MS;
-/** Draft letter: Flash, MINIMAL thinking, max 2048 tokens. Teacher UI used 25s before the blanket 60s. */
+/** Draft letter: Flash, MINIMAL thinking. Teacher UI used 25s before the blanket 60s. This is the whole call, retries included. */
 export const GEMINI_DRAFT_WAIT_MS = 25_000;
+/** A letter is 50-110 words (about 150-300 tokens in English or Vietnamese). This leaves room and stops runaway output. */
+export const GEMINI_DRAFT_MAX_OUTPUT_TOKENS = 512;
+/** Tries per letter (the first plus one retry). All of them must finish inside GEMINI_DRAFT_WAIT_MS. */
+export const GEMINI_DRAFT_ATTEMPTS = 2;
+/** How often the review page asks whether the letter is ready. */
+export const DRAFT_POLL_MS = 1_000;
+/** The page stops asking after this long. The tutor can still tap "Write the letter" again. */
+export const DRAFT_POLL_CAP_MS = 90_000;
 /** Teacher analyze spinner: file ready + one video generate. Practice uses PITCH_CHECK_WAIT_MS. */
 export const ANALYZE_WAIT_MS = GEMINI_FILE_READY_WAIT_MS + GEMINI_VIDEO_WAIT_MS;
 export const DEFAULT_GEMINI_MODEL_TRAIN = "gemini-3.1-pro-preview";
@@ -65,6 +73,8 @@ export const MAX_CLIP_SECONDS = 120;
 export const MAX_CLIP_BYTES = 40 * 1024 * 1024;
 export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 export const MAX_ACTIVE_VOICE_SAMPLES = 40;
+/** Voice samples that go into one letter prompt: the newest few keep it short and fast. */
+export const DRAFT_VOICE_SAMPLES = 8;
 export const TEACHER_COOKIE = "teacher_session";
 export const STUDENT_COOKIE = "student_token";
 export const STUDENT_SESSION_COOKIE = "student_session";
