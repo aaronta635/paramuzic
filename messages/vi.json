@@ -189,7 +189,7 @@
     "uploadNotSent": "Chưa gửi được. Kiểm tra mạng và thử lại.",
     "needFile": "Chọn video trước.",
     "nameRequired": "Nhập tên học viên.",
-    "contactRequired": "Nhập số Zalo hoặc đường dẫn Messenger.",
+    "contactRequired": "Nhập số điện thoại để tiếp tục.",
     "reference": "Video hướng dẫn của giáo viên",
     "mediaLoadFailed": "Chưa tải được video hoặc bản nhạc.",
     "mediaLoadSlow": "Đang tải…",

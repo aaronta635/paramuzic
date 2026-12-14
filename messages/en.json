@@ -189,7 +189,7 @@
     "uploadNotSent": "Didn't send. Check your connection and try again.",
     "needFile": "Choose a video first.",
     "nameRequired": "Enter a name.",
-    "contactRequired": "Enter a Zalo number or Messenger link.",
+    "contactRequired": "Enter a phone number to continue.",
     "reference": "Teacher's tutorial",
     "mediaLoadFailed": "Couldn't load the tutorial or score.",
     "mediaLoadSlow": "Still loading…",
