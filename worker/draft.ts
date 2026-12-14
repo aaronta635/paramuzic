@@ -1,7 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { MAX_ACTIVE_VOICE_SAMPLES, PROMPT_VERSION, PROMPT_VERSION_EN } from "../lib/constants";
+import { DRAFT_VOICE_SAMPLES, PROMPT_VERSION, PROMPT_VERSION_EN } from "../lib/constants";
+import { marksMovedSince, metricsForPrompt, recentVoiceSamples } from "../lib/draft-prompt";
+import { enqueueJob } from "../lib/jobs";
 import {
   geminiClient,
   geminiCostCents,
@@ -11,7 +13,7 @@ import {
 import { getReadyPieceModel } from "../lib/catalog";
 import { addressAsStudent } from "../lib/draft-address";
 import { tempoCue, tempoNumber } from "../lib/tempo-cue";
-import { routeSubmission, sendApprovedDraft } from "../lib/growth";
+import { routeForDraft, sendApprovedDraft } from "../lib/growth";
 import { prisma } from "../lib/prisma";
 import {
   metricGuidance,
@@ -60,7 +62,7 @@ function buildUserPrompt(input: {
         ? `Previous reply (same student, same piece): ${addressAsStudent(input.retrieval.previousText, input.studentName)}`
         : "No previous reply for this student.",
       `Required facts:\n${observationOutline(input.observations, "en")}`,
-      `Measures: ${JSON.stringify(input.metrics)}`,
+      `Measures: ${JSON.stringify(metricsForPrompt(input.metrics))}`,
       `How to use the measures: ${metricGuidance(input.metrics, input.observations, "en")}`,
       input.tempoLine ?? "No tempo line. Do not mention speed.",
       input.retrieval.scoreHints.length
@@ -82,7 +84,7 @@ function buildUserPrompt(input: {
       ? `Nhận xét lần trước (cùng học viên, cùng bài): ${addressAsStudent(input.retrieval.previousText, input.studentName)}`
       : "Chưa có nhận xét trước cho học viên này.",
     `Facts bắt buộc:\n${observationOutline(input.observations)}`,
-    `Số đo: ${JSON.stringify(input.metrics)}`,
+    `Số đo: ${JSON.stringify(metricsForPrompt(input.metrics))}`,
     `Cách dùng số đo: ${metricGuidance(input.metrics, input.observations)}`,
     input.tempoLine ?? "Không có dòng tempo. Đừng nhắc tốc độ.",
     input.retrieval.scoreHints.length
@@ -96,12 +98,30 @@ function buildUserPrompt(input: {
   ].join("\n\n");
 }
 
-export async function runDraft(submissionId: string) {
+export type RunDraftOptions = {
+  /** Started when the last moment was marked, before the tutor asked. It is never sent to a student. */
+  early?: boolean;
+  /** How many times this letter was already rewritten because a mark changed while it was written. */
+  stale?: number;
+};
+
+const MAX_STALE_REWRITES = 2;
+
+export async function runDraft(submissionId: string, options: RunDraftOptions = {}) {
+  const early = options.early === true;
   const submission = await prisma.submission.findUnique({
     where: { id: submissionId },
     include: {
       student: true,
-      piece: { include: { teacher: { include: { voiceSamples: { where: { active: true } } } } } },
+      piece: {
+        include: {
+          teacher: {
+            include: {
+              voiceSamples: { where: { active: true }, orderBy: { createdAt: "desc" }, take: DRAFT_VOICE_SAMPLES },
+            },
+          },
+        },
+      },
       analyses: { orderBy: { createdAt: "desc" }, take: 1 },
     },
   });
@@ -133,9 +153,7 @@ export async function runDraft(submissionId: string) {
     `kept ${observations.issues.length}/${parsed.issues.length}`,
   );
   const locale: DraftLocale = submission.piece.teacher.feedbackLocale === "en" ? "en" : "vi";
-  const samples = submission.piece.teacher.voiceSamples
-    .slice(0, MAX_ACTIVE_VOICE_SAMPLES)
-    .map((s) => s.text);
+  const samples = recentVoiceSamples(submission.piece.teacher.voiceSamples, DRAFT_VOICE_SAMPLES);
   const metrics = (submission.analyses[0]?.metricsJson ?? null) as DraftMetrics | null;
   const pieceModel = await getReadyPieceModel(submission.pieceId);
   const scoreJson =
@@ -243,7 +261,22 @@ export async function runDraft(submissionId: string) {
     usedModel = `${usedModel}+sendable-only`;
   }
 
-  const route = routeSubmission({
+  // A mark changed while the letter was being written. Write it again from the new marks.
+  const latestFacts = await prisma.analysis.findFirst({
+    where: { submissionId },
+    orderBy: { createdAt: "desc" },
+    select: { observationsJson: true },
+  });
+  if (marksMovedSince(submission.analyses[0]?.observationsJson, latestFacts?.observationsJson)) {
+    const stale = options.stale ?? 0;
+    console.log("draft stale", submissionId, `rewrite ${stale + 1}/${MAX_STALE_REWRITES}`);
+    if (stale >= MAX_STALE_REWRITES) throw new Error("draft skip: marks keep changing");
+    await enqueueJob("draft", { submissionId, ...(early ? { early: true } : {}), stale: stale + 1 }, submissionId);
+    return;
+  }
+
+  const route = routeForDraft({
+    early,
     aiDirectUnlockedAt: submission.piece.aiDirectUnlockedAt,
     confidence: submission.confidence,
   });
@@ -266,7 +299,8 @@ export async function runDraft(submissionId: string) {
     },
   });
 
-  if (route === "ai_direct") {
+  // Only a letter the tutor did not ask for yet is held back. route is "teacher" for every early draft.
+  if (route === "ai_direct" && !early) {
     await sendApprovedDraft({
       submissionId,
       teacherId: submission.piece.teacherId,

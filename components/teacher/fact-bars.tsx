@@ -7,6 +7,8 @@ type Copy = {
   help: string;
   trueLabel: string;
   falseLabel: string;
+  /** Shown in the reason menu until the tutor picks a reason. */
+  reasonPlaceholder: string;
   positives: string;
   reasons: Record<(typeof SAI_REASONS)[number], string>;
 };
@@ -35,9 +37,12 @@ export function FactBars({
   onVerdict?: (issueIndex: number, verdict: FactVerdict) => Promise<void> | void;
 }) {
   const [local, setLocal] = useState<Record<number, FactVerdict>>({});
+  /** False was tapped but no reason is picked yet. Nothing is saved until the tutor picks one. */
+  const [askingReason, setAskingReason] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     setLocal({});
+    setAskingReason({});
   }, [resetKey]);
 
   if (markers.length === 0 && positives.length === 0 && !judgeNote) return null;
@@ -47,7 +52,15 @@ export function FactBars({
       {judgeNote ? <p className="fact-strip-help">{judgeNote}</p> : null}
       {copy.help && markers.length > 0 ? <p className="fact-strip-help">{copy.help}</p> : null}
       {markers.map((marker) => {
-        const verdict = verdicts?.[marker.index] ?? local[marker.index] ?? marker.verdict ?? null;
+        // A cleared mark is null on purpose, so look the key up instead of falling through to the older value.
+        const verdict =
+          verdicts && marker.index in verdicts
+            ? verdicts[marker.index]
+            : marker.index in local
+              ? local[marker.index]
+              : (marker.verdict ?? null);
+        const falseMarked = verdictMarked(verdict) && !verdictSends(verdict);
+        const reasonOpen = falseMarked || Boolean(askingReason[marker.index]);
         const detail =
           marker.expected.trim() && marker.observed.trim()
             ? `${marker.expected} vs ${marker.observed}`
@@ -72,6 +85,7 @@ export function FactBars({
                   aria-pressed={verdictSends(verdict)}
                   onClick={() => {
                     const next: FactVerdict = verdictSends(verdict) ? null : "correct_and_send";
+                    setAskingReason((prev) => ({ ...prev, [marker.index]: false }));
                     setLocal((prev) => ({ ...prev, [marker.index]: next }));
                     void onVerdict(marker.index, next);
                   }}
@@ -81,26 +95,43 @@ export function FactBars({
                 <button
                   type="button"
                   className="chip"
-                  aria-pressed={verdictMarked(verdict) && !verdictSends(verdict)}
+                  aria-pressed={reasonOpen}
                   onClick={() => {
-                    const next: FactVerdict = verdictMarked(verdict) && !verdictSends(verdict) ? null : "wrong_detection";
-                    setLocal((prev) => ({ ...prev, [marker.index]: next }));
-                    void onVerdict(marker.index, next);
+                    if (reasonOpen) {
+                      // Tapping False again withdraws it.
+                      setAskingReason((prev) => ({ ...prev, [marker.index]: false }));
+                      if (verdictMarked(verdict)) {
+                        setLocal((prev) => ({ ...prev, [marker.index]: null }));
+                        void onVerdict(marker.index, null);
+                      }
+                      return;
+                    }
+                    // False needs a reason, so nothing is saved yet. A True mark is cleared so it cannot stay saved.
+                    setAskingReason((prev) => ({ ...prev, [marker.index]: true }));
+                    if (verdictMarked(verdict)) {
+                      setLocal((prev) => ({ ...prev, [marker.index]: null }));
+                      void onVerdict(marker.index, null);
+                    }
                   }}
                 >
                   {copy.falseLabel}
                 </button>
-                {verdictMarked(verdict) && !verdictSends(verdict) ? (
+                {reasonOpen ? (
                   <select
                     className="chip"
                     aria-label={copy.falseLabel}
-                    value={SAI_REASONS.includes(verdict as (typeof SAI_REASONS)[number]) ? verdict! : "wrong_detection"}
+                    value={falseMarked && SAI_REASONS.includes(verdict as (typeof SAI_REASONS)[number]) ? verdict! : ""}
                     onChange={(event) => {
                       const next = event.target.value as FactVerdict;
+                      if (!SAI_REASONS.includes(next as (typeof SAI_REASONS)[number])) return;
+                      setAskingReason((prev) => ({ ...prev, [marker.index]: false }));
                       setLocal((prev) => ({ ...prev, [marker.index]: next }));
                       void onVerdict(marker.index, next);
                     }}
                   >
+                    <option value="" disabled>
+                      {copy.reasonPlaceholder}
+                    </option>
                     {SAI_REASONS.map((reason) => (
                       <option key={reason} value={reason}>
                         {copy.reasons[reason]}

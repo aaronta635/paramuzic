@@ -1,8 +1,9 @@
 /** @vitest-environment happy-dom */
 
-import { screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DRAFT_POLL_CAP_MS } from "@/lib/constants";
 import { QueueClient, type QueueItem } from "@/components/teacher/queue-client";
 import { writeTakeVideo } from "@/lib/take-video-link";
 import { renderWithIntl } from "@/test/render";
@@ -439,5 +440,103 @@ describe("QueueClient", () => {
     expect(revertReply).not.toHaveBeenCalled();
     expect(screen.getByText("Keep the beat.")).toBeInTheDocument();
     vi.mocked(window.confirm).mockRestore();
+  });
+});
+
+describe("QueueClient early letter", () => {
+  const lastMark = {
+    index: 0,
+    tStart: 5.05,
+    type: "pitch" as const,
+    label: "0:05 · Am vs C#",
+    expected: "Am",
+    observed: "C#",
+    verdict: null,
+    verdictAt: null,
+  };
+
+  function renderOneMark() {
+    return renderWithIntl(
+      <QueueClient
+        tab="unanswered"
+        labels={labels}
+        counts={{ unanswered: 1, pending: 0, answered: 0, practice: 0 }}
+        items={[{ ...item, markers: [lastMark] }]}
+      />,
+    );
+  }
+
+  beforeEach(() => {
+    sendReply.mockReset();
+    setIssueVerdict.mockReset();
+    requestDraft.mockReset();
+    peekDraft.mockReset();
+    markOpened.mockReset();
+    peekDraft.mockResolvedValue({ text: null, createdAt: null });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("waits for the letter the website already started and shows it when it arrives, without sending it", async () => {
+    const user = userEvent.setup();
+    setIssueVerdict.mockResolvedValue({ ok: true, latestVerdictAt: "2026-09-29T02:00:00.000Z", draftQueued: true });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ text: "Hello An, nice take.", createdAt: "2026-09-29T02:00:20.000Z" }),
+      })),
+    );
+    renderOneMark();
+
+    await user.click(screen.getByRole("button", { name: "True" }));
+
+    await vi.waitFor(() => expect(screen.getByLabelText("Letter")).toHaveValue("Hello An, nice take."));
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(requestDraft).not.toHaveBeenCalled();
+    expect(sendReply).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("does not wait when no letter was started", async () => {
+    const user = userEvent.setup();
+    setIssueVerdict.mockResolvedValue({ ok: true, latestVerdictAt: null, draftQueued: false });
+    const fetchMock = vi.fn(async () => ({ ok: false, json: async () => ({ text: null }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderOneMark();
+
+    await user.click(screen.getByRole("button", { name: "True" }));
+    await vi.waitFor(() => expect(setIssueVerdict).toHaveBeenCalledOnce());
+
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("checks every second and stops after the cap when the letter never arrives", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+    setIssueVerdict.mockResolvedValue({ ok: true, latestVerdictAt: null, draftQueued: true });
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ text: null, createdAt: null }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderOneMark();
+
+    fireEvent.click(screen.getByRole("button", { name: "True" }));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(0);
+    const first = fetchMock.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchMock.mock.calls.length - first).toBe(5);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DRAFT_POLL_CAP_MS + 5_000);
+    });
+    const stopped = fetchMock.mock.calls.length;
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("The letter is still coming");
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock.mock.calls.length).toBe(stopped);
   });
 });

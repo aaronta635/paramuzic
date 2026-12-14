@@ -30,6 +30,19 @@ export function routeSubmission(input: {
   return "ai_direct" as const;
 }
 
+/**
+ * Where a finished letter goes. An early letter (started when the last moment was marked, before the
+ * tutor asked) always goes to the tutor to read, even on a piece that sends its letters on its own.
+ */
+export function routeForDraft(input: {
+  early?: boolean;
+  aiDirectUnlockedAt: Date | null;
+  confidence: number | null;
+}) {
+  if (input.early) return "teacher" as const;
+  return routeSubmission(input);
+}
+
 export function wallVisible(input: { publicOk: boolean; ageBand: "under18" | "adult"; teacherPick: boolean }) {
   if (input.ageBand === "under18") return false;
   return input.publicOk && input.teacherPick;

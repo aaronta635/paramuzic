@@ -2,6 +2,7 @@ import {
   createPartFromBase64,
   createPartFromUri,
   createUserContent,
+  FinishReason,
   GoogleGenAI,
   ThinkingLevel,
   Type,
@@ -9,6 +10,8 @@ import {
 import {
   DEFAULT_GEMINI_MODEL_COMPARE,
   DEFAULT_GEMINI_MODEL_TRAIN,
+  GEMINI_DRAFT_ATTEMPTS,
+  GEMINI_DRAFT_MAX_OUTPUT_TOKENS,
   GEMINI_DRAFT_WAIT_MS,
   GEMINI_FILE_GET_WAIT_MS,
   GEMINI_FILE_READY_WAIT_MS,
@@ -315,22 +318,41 @@ export async function generateGeminiText(input: {
   system: string;
   userText: string;
 }): Promise<{ text: string; usage: GeminiUsage; model: string }> {
-  const response = await withServiceWait(
-    input.ai.models.generateContent({
-      model: input.model,
-      contents: input.userText,
-      config: {
-        systemInstruction: input.system,
-        maxOutputTokens: 2048,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-        httpOptions: { timeout: GEMINI_DRAFT_WAIT_MS },
-      },
-    }),
-    "gemini text",
-    GEMINI_DRAFT_WAIT_MS,
-  );
+  // One deadline for the whole call. The SDK retries on its own, and each try has its own timeout, so
+  // without this a stuck call kept retrying in the background long after the caller gave up at 25 s.
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), GEMINI_DRAFT_WAIT_MS);
+  let response: Awaited<ReturnType<GoogleGenAI["models"]["generateContent"]>>;
+  try {
+    response = await withServiceWait(
+      input.ai.models.generateContent({
+        model: input.model,
+        contents: input.userText,
+        config: {
+          systemInstruction: input.system,
+          maxOutputTokens: GEMINI_DRAFT_MAX_OUTPUT_TOKENS,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          abortSignal: deadline.signal,
+          httpOptions: {
+            timeout: GEMINI_DRAFT_WAIT_MS,
+            retryOptions: { attempts: GEMINI_DRAFT_ATTEMPTS, initialDelay: 0.5, maxDelay: 2 },
+          },
+        },
+      }),
+      "gemini text",
+      GEMINI_DRAFT_WAIT_MS,
+    );
+  } finally {
+    clearTimeout(timer);
+    deadline.abort();
+  }
   const text = response.text?.trim();
   if (!text) return { text: "", usage: EMPTY_USAGE, model: input.model };
+  // A letter cut off at the token limit would end mid-sentence. Return nothing so the caller uses its template letter.
+  if (response.candidates?.[0]?.finishReason === FinishReason.MAX_TOKENS) {
+    console.warn("gemini draft hit the output limit; using the template letter");
+    return { text: "", usage: usageFrom(response), model: input.model };
+  }
   return { text, usage: usageFrom(response), model: input.model };
 }
 

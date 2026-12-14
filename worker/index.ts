@@ -45,6 +45,8 @@ async function handle(job: { id: string; type: string; payload: unknown }) {
   const payload = job.payload as {
     submissionId?: string;
     pieceId?: string;
+    early?: boolean;
+    stale?: number;
   } & Partial<PieceModelSourceJson>;
 
   if (job.type === "train_piece") {
@@ -64,7 +66,10 @@ async function handle(job: { id: string; type: string; payload: unknown }) {
     return;
   }
   if (job.type === "draft") {
-    await runDraft(submissionId);
+    await runDraft(submissionId, {
+      early: payload.early === true,
+      stale: typeof payload.stale === "number" ? payload.stale : 0,
+    });
     return;
   }
   if (job.type === "perceive_audio" || job.type === "perceive_video") {
