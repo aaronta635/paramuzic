@@ -12,8 +12,9 @@ export type TutorAnswers = {
 };
 
 export type StudentAnswers = {
-  playing: "weeks" | "months" | "years";
-  work: "chords" | "song" | "exam";
+  /** Optional since simple onboarding no longer asks; still editable on the student profile. */
+  playing?: "weeks" | "months" | "years";
+  work?: "chords" | "song" | "exam";
   code?: string;
   skills?: string[];
   weaknesses?: string[];

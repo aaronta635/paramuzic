@@ -7,6 +7,7 @@ import { saveStudentOnboarding, saveTutorOnboarding } from "@/app/onboarding/act
 import { phoneKey } from "@/lib/phone";
 import { AvatarUpload } from "@/components/profile/avatar-upload";
 import { PickMany, PickOne } from "@/components/profile/picks";
+import { joinCodeFromReturn, simpleStudentFlowEnabled } from "@/lib/simple-student-flow-flag";
 
 type Choice = { value: string; label: string };
 
@@ -299,7 +300,49 @@ export function TutorOnboardingForm({
   );
 }
 
+type StudentOnboardingLabels = {
+  name: string;
+  age: string;
+  adult: string;
+  under18: string;
+  q1: string;
+  q2: string;
+  q3: string;
+  codePlaceholder: string;
+  playingWeeks: string;
+  playingMonths: string;
+  playingYears: string;
+  workChords: string;
+  workSong: string;
+  workExam: string;
+  phone: string;
+  phonePlaceholder: string;
+  phoneRequired: string;
+  phoneTaken: string;
+  continue: string;
+  incomplete: string;
+  badCode: string;
+};
+
 export function StudentOnboardingForm({
+  simple = simpleStudentFlowEnabled(),
+  ...props
+}: {
+  defaultName: string;
+  returnTo?: string;
+  locale: "vi" | "en";
+  /** Simple student flow switch; defaults to NEXT_PUBLIC_SIMPLE_STUDENT_FLOW (on unless false/0). */
+  simple?: boolean;
+  labels: StudentOnboardingLabels;
+}) {
+  return simple ? <SimpleStudentOnboardingForm {...props} /> : <FullStudentOnboardingForm {...props} />;
+}
+
+/**
+ * One screen: name, an explicit Under 18 / Adult pick, and the Terms & Privacy tick.
+ * A class code from /join/[code] is applied without a code step (hidden field, and `next` on the server).
+ */
+function SimpleStudentOnboardingForm({
   defaultName,
   returnTo,
   locale,
@@ -308,29 +351,94 @@ export function StudentOnboardingForm({
   defaultName: string;
   returnTo?: string;
   locale: "vi" | "en";
-  labels: {
-    name: string;
-    age: string;
-    adult: string;
-    under18: string;
-    q1: string;
-    q2: string;
-    q3: string;
-    codePlaceholder: string;
-    playingWeeks: string;
-    playingMonths: string;
-    playingYears: string;
-    workChords: string;
-    workSong: string;
-    workExam: string;
-    phone: string;
-    phonePlaceholder: string;
-    phoneRequired: string;
-    phoneTaken: string;
-    continue: string;
-    incomplete: string;
-    badCode: string;
-  };
+  labels: StudentOnboardingLabels;
+}) {
+  const t = useTranslations("onboarding");
+  const [name, setName] = useState(defaultName);
+  const [ageBand, setAgeBand] = useState<"" | "under18" | "adult">("");
+  const [consent, setConsent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const classCode = joinCodeFromReturn(returnTo);
+  const ready = name.trim().length > 0 && ageBand !== "" && consent;
+
+  return (
+    <form
+      action={async (form) => {
+        const result = await saveStudentOnboarding(form);
+        if (result?.error === "code") setError(labels.badCode);
+        else if (result?.error) setError(labels.incomplete);
+      }}
+      className="setup"
+      data-simple-student-flow="on"
+    >
+      {returnTo ? <input type="hidden" name="next" value={returnTo} /> : null}
+      {classCode ? <input type="hidden" name="code" value={classCode} /> : null}
+      <Question hidden={false} prompt={labels.name}>
+        <input
+          required
+          name="name"
+          value={name}
+          autoComplete="name"
+          onChange={(event) => setName(event.target.value)}
+          className="setup-field setup-field-name"
+        />
+      </Question>
+      <Question hidden={false} prompt={labels.age}>
+        <Choices
+          name="ageBand"
+          value={ageBand}
+          onChange={(value) => setAgeBand(value === "under18" ? "under18" : "adult")}
+          options={[
+            { value: "under18", label: labels.under18 },
+            { value: "adult", label: labels.adult },
+          ]}
+        />
+      </Question>
+      <fieldset className="setup-block">
+        <legend className="setup-question">{t("agreeTitle")}</legend>
+        <label className="setup-agree">
+          <input
+            type="checkbox"
+            name="consent"
+            value="yes"
+            required
+            checked={consent}
+            onChange={(event) => setConsent(event.target.checked)}
+          />
+          <span>
+            {t("agreeLead")}{" "}
+            <Link href={`/${locale}/terms`}>{t("terms")}</Link> {t("agreeAnd")}{" "}
+            <Link href={`/${locale}/privacy`}>{t("privacy")}</Link>
+          </span>
+        </label>
+      </fieldset>
+      {error ? (
+        <p className="setup-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="setup-nav">
+        <span />
+        <div className="setup-nav-buttons">
+          <button type="submit" className="setup-go" disabled={!ready}>
+            {labels.continue}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+function FullStudentOnboardingForm({
+  defaultName,
+  returnTo,
+  locale,
+  labels,
+}: {
+  defaultName: string;
+  returnTo?: string;
+  locale: "vi" | "en";
+  labels: StudentOnboardingLabels;
 }) {
   const t = useTranslations("onboarding");
   const [step, setStep] = useState(0);
