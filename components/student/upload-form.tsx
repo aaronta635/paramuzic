@@ -23,6 +23,7 @@ import {
   StudentUploadPathError,
 } from "@/lib/student-upload-path-error";
 import type { FailedUploadStage } from "@prisma/client";
+import { simpleStudentFlowEnabled } from "@/lib/simple-student-flow-flag";
 
 type Kind = "take" | "practice" | "overdub";
 type SendPhase = "sign" | "upload" | "save";
@@ -309,13 +310,17 @@ export function StudentUpload({ code, needsProfile, clipUrl, desk, variant }: Pr
     return <p className="rd-success rounded-lg p-3 text-sm" role="status">{t("sent")}</p>;
   }
 
+  // Simple student flow: the student workspace sends takes only, so the kind picker is hidden
+  // and `kind` stays at its "take" default. The public /l/[code] upload is unchanged.
+  const hideKindPicker = variant === "studio" && simpleStudentFlowEnabled();
+
   const modes: { id: Kind; label: string; show: boolean }[] = [
     { id: "take", label: t("sendTake"), show: true },
     { id: "practice", label: t("sendPractice"), show: variant !== "studio" },
     { id: "overdub", label: t("overdub"), show: Boolean(clipUrl) },
   ];
 
-  const modeRow = (
+  const modeRow = hideKindPicker ? null : (
     <div className={variant ? "student-modes" : "flex flex-wrap gap-2"}>
       {modes
         .filter((mode) => mode.show)

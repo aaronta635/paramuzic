@@ -90,6 +90,7 @@ describe("StudentUpload", () => {
 });
 
 it("student mode choices preserve the note and selected file without sending or exposing unsupported overdub", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SIMPLE_STUDENT_FLOW", "false"); // kind picker shown only with the switch off
   const user = userEvent.setup();
   const desk = { pieceTitle: "Exercise A", teacherName: "Teacher A", brief: "Instructions", tips: null, meta: null };
   const view = renderWithIntl(<StudentUpload variant="studio" code="song1" needsProfile={false} desk={desk} />, ["student"]);
@@ -106,6 +107,7 @@ it("student mode choices preserve the note and selected file without sending or 
 });
 
 it("offers the existing overdub mode only with a teacher clip and keeps final sending gated on media", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SIMPLE_STUDENT_FLOW", "false"); // kind picker shown only with the switch off
   const user = userEvent.setup();
   const view = renderWithIntl(
     <StudentUpload variant="studio" code="song1" needsProfile={false} clipUrl="/synthetic-clip.webm"
@@ -118,9 +120,13 @@ it("offers the existing overdub mode only with a teacher clip and keeps final se
 });
 
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 it.each(["take", "overdub"] as const)("studio %s submits the existing signed-upload contract and prevents a second pending send", async (kind) => {
+  vi.stubEnv("NEXT_PUBLIC_SIMPLE_STUDENT_FLOW", "false"); // kind picker shown only with the switch off
   stubVideoDuration();
   const user = userEvent.setup();
   let finish: (value: Response) => void = () => {};
@@ -162,4 +168,48 @@ it.each(["take", "overdub"] as const)("studio %s submits the existing signed-upl
   expect(await screen.findByRole("alert")).toHaveTextContent("Didn't send");
   await waitFor(() => expect(send).not.toBeDisabled());
   expect(screen.getByRole("textbox", { name: "Note to teacher" })).toHaveValue("Synthetic note — thử lại");
+});
+
+describe("StudentUpload kind picker and the simple student flow switch", () => {
+  const desk = { pieceTitle: "Exercise A", teacherName: "Teacher A", brief: null, tips: null, meta: null };
+
+  it("hides the take/overdub picker in the student workspace by default and sends a take", async () => {
+    stubVideoDuration();
+    const user = userEvent.setup();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ signedUrl: "http://127.0.0.1/synthetic-upload", mediaId: "synthetic-media" })))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ page: "/student/takes/t1" }), { status: 200 }))
+      .mockResolvedValue(new Response(JSON.stringify({ id: "fail_1" }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithIntl(
+      <StudentUpload variant="studio" code="song1" needsProfile={false} clipUrl="/synthetic-clip.webm" desk={desk} />,
+      ["student"],
+    );
+    expect(screen.queryByRole("button", { name: "Send a take" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Record over teacher's clip" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send a practice take" })).toBeNull();
+    await user.upload(screen.getByLabelText("Browse files"), new File(["video"], "take.webm", { type: "video/webm" }));
+    await user.click(screen.getByRole("button", { name: "Send to teacher" }));
+    await waitFor(() => {
+      const complete = fetchMock.mock.calls.find(([url]) => String(url).includes("/complete"));
+      expect(complete).toBeDefined();
+      expect(JSON.parse(String(complete?.[1]?.body))).toMatchObject({ kind: "take" });
+    });
+  });
+
+  it("keeps the public /l/[code] upload picker in simple mode", () => {
+    renderWithIntl(<StudentUpload code="song1" needsProfile={false} />, ["student"]);
+    expect(screen.getByRole("button", { name: "Send a practice take" })).toBeInTheDocument();
+  });
+
+  it("shows the picker again in the student workspace when the switch is off", () => {
+    vi.stubEnv("NEXT_PUBLIC_SIMPLE_STUDENT_FLOW", "0");
+    renderWithIntl(
+      <StudentUpload variant="studio" code="song1" needsProfile={false} clipUrl="/synthetic-clip.webm" desk={desk} />,
+      ["student"],
+    );
+    expect(screen.getByRole("button", { name: "Send a take" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Record over teacher's clip" })).toBeInTheDocument();
+  });
 });
