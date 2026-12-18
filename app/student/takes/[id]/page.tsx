@@ -9,7 +9,7 @@ import { getLocale, getMessages } from "@/lib/i18n";
 import { signedMediaUrl } from "@/lib/media-view";
 import { prisma } from "@/lib/prisma";
 import { studentPitchCopy, toStudentPitchClip } from "@/lib/student-pitch";
-import { formatWhen } from "@/lib/when";
+import { LocalTime } from "@/components/local-time";
 import { ParaIcon } from "@/components/ui/para-icon";
 
 export default async function StudentTakePage({ params }: { params: Promise<{ id: string }> }) {
@@ -70,7 +70,7 @@ export default async function StudentTakePage({ params }: { params: Promise<{ id
       <header className="rd-student-feedback-header">
         <Link href="/student/takes" className="studio-back">← {t.student.navTakes}</Link>
         <div className="rd-student-feedback-context">
-          <p className="page-meta">{formatWhen(take.submittedAt, locale)}</p>
+          <p className="page-meta"><LocalTime value={take.submittedAt} locale={locale} /></p>
           {reply && take.kind !== "practice" ? <span className="status-chip is-quiet">{t.student.replied}</span> : null}
         </div>
         <h1 className="font-display">{take.piece.title}</h1>

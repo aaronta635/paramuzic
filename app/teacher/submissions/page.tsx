@@ -3,7 +3,8 @@ import { signInPath } from "@/lib/return-path";
 import { readTeacherSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getLocale, getMessages } from "@/lib/i18n";
-import { formatDuration, formatWhen } from "@/lib/when";
+import { formatDuration } from "@/lib/when";
+import { LocalTime } from "@/components/local-time";
 import { StudioTitle } from "@/components/home/feed";
 import { SectionPanel } from "@/components/disclosure";
 import { PrefetchTakeVideos } from "@/components/teacher/prefetch-take-videos";
@@ -174,7 +175,7 @@ export default async function SubmissionsPage({
       studentId: take.studentId,
       studentName: take.studentName,
       approved: take.approved,
-      when: formatWhen(take.submittedAt, locale),
+      when: <LocalTime value={take.submittedAt} locale={locale} />,
       status: take.status,
       kind: take.kind,
       pieceTitle: take.pieceTitle,
@@ -189,7 +190,7 @@ export default async function SubmissionsPage({
         studentId: take.studentId,
         studentName: take.studentName,
         approved: take.approved,
-        when: formatWhen(take.submittedAt, locale),
+        when: <LocalTime value={take.submittedAt} locale={locale} />,
         status: take.status,
         kind: take.kind,
       })),

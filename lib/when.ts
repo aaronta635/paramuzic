@@ -29,3 +29,30 @@ export function formatWait(from: Date, now = new Date()) {
   if (hours < 48) return { unit: "hours" as const, n: hours };
   return { unit: "days" as const, n: Math.round(hours / 24) };
 }
+
+/** Fallback zone for take times before the browser's own zone is known (server render). */
+export const TAKE_TIME_FALLBACK_ZONE = "Australia/Sydney";
+
+/**
+ * Upload time of a take as a clean date and 12-hour time in `timeZone`:
+ * English "18 Dec, 2:24 PM", Vietnamese "18 thg 12, 2:24 CH".
+ */
+export function formatTakeWhen(value: Date, locale: string, timeZone: string = TAKE_TIME_FALLBACK_ZONE) {
+  const tag = locale === "en" ? "en-GB" : "vi-VN";
+  const day = new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", timeZone }).format(value);
+  const parts = new Intl.DateTimeFormat(tag, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone,
+  }).formatToParts(value);
+  const time = parts
+    .map((part) => {
+      if (part.type === "dayPeriod" && locale === "en") return part.value.toUpperCase();
+      if (part.type === "literal" && /^\s+$/.test(part.value)) return " ";
+      return part.value;
+    })
+    .join("")
+    .trim();
+  return `${day}, ${time}`;
+}

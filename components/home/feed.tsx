@@ -133,7 +133,7 @@ export function ReviewTable({
   empty: string;
   action?: React.ReactNode;
   columns: [string, string, string];
-  rows: { href: string; title: string; meta: string; when: string; status?: string }[];
+  rows: { href: string; title: string; meta: string; when: React.ReactNode; status?: string }[];
 }) {
   const hasStatus = rows.some((row) => row.status);
   return (
@@ -157,7 +157,7 @@ export function ReviewTable({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.href + row.title + row.when}>
+              <tr key={row.href}>
                 <td>
                   <Link href={row.href} className="row-hit">
                     <span className="block font-medium">{row.title}</span>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ParaIcon } from "@/components/ui/para-icon";
-import { formatDay, formatTime } from "@/lib/when";
+import { LocalTime } from "@/components/local-time";
 
 export type SentBeforeRow = {
   id: string;
@@ -39,11 +39,7 @@ export function SentBeforeList({
             <Link href={`/student/takes/${row.id}`} className="sent-before-row" data-replied={replied || undefined}>
               <span className="sent-before-copy">
                 <span className="sent-before-kind">{kind}</span>
-                <time className="sent-before-when" dateTime={row.submittedAt.toISOString()}>
-                  <span>{formatDay(row.submittedAt, locale)}</span>
-                  <span aria-hidden="true"> · </span>
-                  <span>{formatTime(row.submittedAt, locale)}</span>
-                </time>
+                <LocalTime value={row.submittedAt} locale={locale} className="sent-before-when" />
               </span>
               <span className={`sent-before-pill ${replied ? "is-replied" : "is-waiting"}`}>
                 {replied ? labels.replied : labels.waitingReply}

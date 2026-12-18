@@ -7,7 +7,7 @@ export type CabinetTake = {
   studentId?: string;
   studentName: string;
   approved?: boolean;
-  when: string;
+  when: React.ReactNode;
   status: string;
   kind: string;
   pieceTitle?: string;

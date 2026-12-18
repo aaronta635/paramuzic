@@ -10,6 +10,7 @@ import { ParaIcon } from "@/components/ui/para-icon";
 import { weekParam, weekRangeUtc } from "@/lib/schedule";
 import { weekPractice } from "@/lib/practice-week";
 import { formatWhen } from "@/lib/when";
+import { LocalTime } from "@/components/local-time";
 import { prisma } from "@/lib/prisma";
 import { JoinClassForm } from "@/components/student/join-class-form";
 import { AddPanel } from "@/components/disclosure";
@@ -194,7 +195,7 @@ export default async function StudentHomePage() {
                   href: `/student/takes/${row.id}`,
                   title: row.piece.title,
                   meta: row.kind === "practice" ? t.student.kindPractice : t.student.kindTake,
-                  when: formatWhen(row.submittedAt, locale),
+                  when: <LocalTime value={row.submittedAt} locale={locale} />,
                   status: row.replies[0] ? t.student.replied : t.student.waitingReply,
                 }))}
               />
