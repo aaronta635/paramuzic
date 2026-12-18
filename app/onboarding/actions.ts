@@ -23,6 +23,7 @@ import { allowList, oneOf, SKILLS, TEACHING_SPAN, WEAKNESSES } from "@/lib/profi
 import { prisma } from "@/lib/prisma";
 import { authPath, onboardingNext, signInPath } from "@/lib/return-path";
 import { claimPhone } from "@/lib/student-phone";
+import { joinCodeFromReturn, simpleStudentFlowEnabled, studentLandingAfter } from "@/lib/simple-student-flow";
 
 function str(form: FormData, key: string) {
   return String(form.get(key) ?? "").trim();
@@ -75,21 +76,41 @@ export async function saveTutorOnboarding(form: FormData) {
   finish("tutor", form, "/teacher");
 }
 
+function previousStudentAnswers(value: unknown): Partial<StudentAnswers> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Partial<StudentAnswers>) : {};
+}
+
 export async function saveStudentOnboarding(form: FormData) {
   const student = await requireStudentAccount();
   if (!student) redirect(signInPath("student", str(form, "next")));
 
+  const simple = simpleStudentFlowEnabled();
   const name = str(form, "name") || student.name;
-  const ageBand = str(form, "ageBand") === "under18" ? "under18" : "adult";
-  const playing = str(form, "playing") as StudentAnswers["playing"];
-  const work = str(form, "work") as StudentAnswers["work"];
-  const code = str(form, "code").toLowerCase();
+  const ageBandRaw = str(form, "ageBand");
+  // Simple mode asks for an explicit Under 18 / Adult pick; nothing is assumed to be adult.
+  if (simple && ageBandRaw !== "under18" && ageBandRaw !== "adult") return { error: "incomplete" };
+  const ageBand = ageBandRaw === "under18" ? "under18" : "adult";
+  const playingRaw = str(form, "playing");
+  const workRaw = str(form, "work");
+  const playing = playingRaw as StudentAnswers["playing"];
+  const work = workRaw as StudentAnswers["work"];
+  const next = str(form, "next");
+  // Simple mode shows no class-code step: the code from /join/[code] rides along in `next`.
+  const typedCode = str(form, "code").toLowerCase();
+  const code = typedCode || (simple ? joinCodeFromReturn(next) : "");
   const contactType = str(form, "contactType") === "messenger" ? "messenger" : "zalo";
-  const phone = await claimPhone(str(form, "contactHandle"), student.id);
+  const phoneRaw = str(form, "contactHandle");
+  // Simple mode makes the Zalo phone optional; an empty phone keeps whatever is already saved.
+  const keepPhone = simple && !phoneRaw;
+  const phone = keepPhone
+    ? { contactHandle: student.contactHandle, phoneKey: student.phoneKey }
+    : await claimPhone(phoneRaw, student.id);
   if ("error" in phone) return { error: phone.error };
   if (str(form, "consent") !== "yes") return { error: "incomplete" };
-  if (!["weeks", "months", "years"].includes(playing)) return { error: "incomplete" };
-  if (!["chords", "song", "exam"].includes(work)) return { error: "incomplete" };
+  const playingOptional = simple && !playingRaw;
+  const workOptional = simple && !workRaw;
+  if (!playingOptional && !["weeks", "months", "years"].includes(playingRaw)) return { error: "incomplete" };
+  if (!workOptional && !["chords", "song", "exam"].includes(workRaw)) return { error: "incomplete" };
 
   let teacherId = student.teacherId;
   if (code) {
@@ -98,9 +119,10 @@ export async function saveStudentOnboarding(form: FormData) {
     teacherId = student.teacherId ?? joined.class.teacherId;
   }
 
+  const previous = simple ? previousStudentAnswers(student.answersJson) : {};
   const answers: StudentAnswers = {
-    playing,
-    work,
+    playing: playingOptional ? previous.playing : playing,
+    work: workOptional ? previous.work : work,
     code: code || undefined,
     skills: allowList(form.getAll("skills"), SKILLS),
     weaknesses: allowList(form.getAll("weaknesses"), WEAKNESSES),
@@ -113,7 +135,7 @@ export async function saveStudentOnboarding(form: FormData) {
       data: {
         name,
         ageBand,
-        contactType,
+        ...(keepPhone ? {} : { contactType }),
         contactHandle: phone.contactHandle,
         phoneKey: phone.phoneKey,
         teacherId,
@@ -129,6 +151,7 @@ export async function saveStudentOnboarding(form: FormData) {
     throw error;
   }
   await setStudentAccountCookies(updated.id, updated.name, updated.token, true, updated.authUserId);
+  if (simple) redirect(await studentLandingAfter(updated.id, onboardingNext("student", next)));
   finish("student", form, "/student");
 }
 
@@ -184,7 +207,7 @@ export async function joinStudentClass(form: FormData) {
   if (!code) return { error: "code" };
   const joined = await bindStudentToClass(student.id, code);
   if ("error" in joined) return { error: joined.error };
-  redirect("/student");
+  redirect(await studentLandingAfter(student.id, null));
 }
 
 export async function guestJoinClass(form: FormData) {
@@ -194,7 +217,8 @@ export async function guestJoinClass(form: FormData) {
     if (!code) return { error: "code" };
     const joined = await bindStudentToClass(existing.id, code);
     if ("error" in joined) return { error: joined.error };
-    redirect(existing.onboardedAt ? "/student" : "/onboarding");
+    if (!existing.onboardedAt) redirect("/onboarding");
+    redirect(await studentLandingAfter(existing.id, null));
   }
   if (!code) return { error: "code" };
   redirect(authPath("signup", "student", `/join/${code}`));

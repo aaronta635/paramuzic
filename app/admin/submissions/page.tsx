@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getLocale, getMessages } from "@/lib/i18n";
-import { formatWhen } from "@/lib/when";
+import { LocalTime } from "@/components/local-time";
 import { StudioTitle } from "@/components/home/feed";
 
 export default async function AdminSubmissionsPage() {
@@ -49,7 +49,7 @@ export default async function AdminSubmissionsPage() {
                   {student.takes.map((take) => (
                     <li key={take.id}>
                       <Link href={`/admin/submissions/${take.id}`} className="flex items-center justify-between gap-3 py-3">
-                        <span className="page-meta">{formatWhen(take.submittedAt, locale)}</span>
+                        <span className="page-meta"><LocalTime value={take.submittedAt} locale={locale} /></span>
                         <span className="status-chip">
                           {take.replies.length > 0 ? t.admin.letterSent : t.admin.letterWaiting}
                         </span>

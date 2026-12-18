@@ -4,7 +4,8 @@ import { signInPath } from "@/lib/return-path";
 import { readStudentSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getLocale, getMessages } from "@/lib/i18n";
-import { formatDuration, formatWhen } from "@/lib/when";
+import { formatDuration } from "@/lib/when";
+import { LocalTime } from "@/components/local-time";
 
 export default async function StudentTakesPage() {
   const student = await readStudentSession();
@@ -84,7 +85,7 @@ export default async function StudentTakesPage() {
                       {reply ? <p className="line-clamp">{reply.text}</p> : null}
                     </td>
                     <td className="whitespace-nowrap text-sm text-ink-soft">
-                      {formatWhen(row.submittedAt, locale)}
+                      <LocalTime value={row.submittedAt} locale={locale} />
                     </td>
                     <td>
                       <span className={`status-chip${waitingRow ? "" : " is-quiet"}`}>{status}</span>
