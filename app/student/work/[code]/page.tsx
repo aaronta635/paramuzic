@@ -10,8 +10,8 @@ import { pieceSetupLabel } from "@/lib/piece-setup";
 import { senderName } from "@/lib/demo-teacher";
 import { loadPieceClassroomCore } from "@/lib/piece-view";
 import { prisma } from "@/lib/prisma";
-import { formatWhen } from "@/lib/when";
 import { PracticeTimer } from "@/components/student/practice-timer";
+import { SentBeforeList } from "@/components/student/sent-before-list";
 import { AddPanel } from "@/components/disclosure";
 import { StudentPieceAssignmentDesk } from "./assignment-desk";
 
@@ -100,22 +100,17 @@ export default async function StudentPiecePage({ params }: { params: Promise<{ c
         {history.length === 0 ? (
           <p className="mt-2 text-sm text-ink-soft">{t.student.noSentBefore}</p>
         ) : (
-          <div className="sent-list mt-2">
-            {history.map((row) => {
-              const reply = row.replies[0];
-              const kind =
-                row.kind === "practice" ? t.student.kindPractice : row.kind === "overdub" ? t.student.kindOverdub : t.student.kindTake;
-              return (
-                <Link key={row.id} href={`/student/takes/${row.id}`}>
-                  <span>
-                    <span className="block font-medium">{kind}</span>
-                    <span className="text-sm text-ink-soft">{formatWhen(row.submittedAt, locale)}</span>
-                  </span>
-                  <span className="status-chip is-quiet">{reply ? t.student.replied : t.student.waitingReply}</span>
-                </Link>
-              );
-            })}
-          </div>
+          <SentBeforeList
+            rows={history}
+            locale={locale}
+            labels={{
+              kindTake: t.student.kindTake,
+              kindPractice: t.student.kindPractice,
+              kindOverdub: t.student.kindOverdub,
+              replied: t.student.replied,
+              waitingReply: t.student.waitingReply,
+            }}
+          />
         )}
       </section>
 

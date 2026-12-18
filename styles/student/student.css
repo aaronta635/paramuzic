@@ -323,3 +323,66 @@ html.tour-open .studio-rail { position:relative; z-index:80; }
 /* Guide row stacks on phones so "Show the tour again" gets a full-width 44px button.
    Kept at the end so it follows the base .student-settings-row rule. */
 @media(max-width:640px) { .student-ui.student-ui .student-settings .student-settings-row { grid-template-columns:minmax(0,1fr); gap:8px; } .student-ui.student-ui .student-settings .student-settings-row .btn { width:100%; min-height:44px; } }
+
+/* "Sent before" list on the song page: Apple-style grouped rows.
+   One rounded card, hairline dividers inset to the text, 56px+ rows that are the whole tap target. */
+.student-ui.student-ui .sent-list.sent-before {
+  list-style: none;
+  margin-left: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--rd-canvas);
+  border: 1px solid var(--rd-line);
+  border-radius: var(--rd-radius-card);
+}
+.student-ui.student-ui .sent-before > li + li .sent-before-row { border-top: 1px solid var(--rd-line); }
+.student-ui.student-ui .sent-before .sent-before-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 16px;
+  color: var(--rd-ink);
+  text-decoration: none;
+  border-top: 0;
+  background: transparent;
+  transition: background-color var(--rd-control-duration) ease;
+}
+.student-ui.student-ui .sent-before .sent-before-row:hover { background: var(--rd-surface); }
+.student-ui.student-ui .sent-before .sent-before-row:active { background: var(--rd-line); }
+.student-ui.student-ui .sent-before .sent-before-row:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+.student-ui.student-ui .sent-before-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.student-ui.student-ui .sent-before-kind { font-weight: 600; font-size: var(--rd-text-md); line-height: var(--rd-leading); }
+.student-ui.student-ui .sent-before-when {
+  font-size: var(--rd-text-sm);
+  line-height: var(--rd-leading);
+  color: var(--rd-muted);
+  font-variant-numeric: tabular-nums;
+}
+.student-ui.student-ui .sent-before-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--rd-text-sm);
+  font-weight: 600;
+  line-height: var(--rd-leading);
+  white-space: nowrap;
+}
+.student-ui.student-ui .sent-before-pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.student-ui.student-ui .sent-before-pill.is-replied { background: var(--rd-success-tint); color: var(--rd-success); }
+.student-ui.student-ui .sent-before-pill.is-waiting { background: var(--rd-warning-tint); color: var(--rd-warning); }
+.student-ui.student-ui .sent-before-chevron { width: 18px; height: 18px; color: var(--rd-muted); flex: none; }
+@media (max-width: 420px) {
+  .student-ui.student-ui .sent-before .sent-before-row { gap: 8px; padding: 10px 12px; }
+  .student-ui.student-ui .sent-before-pill { padding: 4px 8px; }
+}
+[data-theme="dark"] .student-ui.student-ui .sent-list.sent-before { background: var(--rd-surface); border-color: var(--rd-line); }
